@@ -1,5 +1,7 @@
 const envPath = require.resolve('../config/env_config.js');
 const servicePath = require.resolve('../features/twitter-core/translation_service.js');
+const routingPath = require.resolve('../features/openai/routing.js');
+const modelServicePath = require.resolve('../features/model_service/inference.js');
 
 function loadServiceWithEnv(env = {}) {
     jest.resetModules();
@@ -9,6 +11,8 @@ function loadServiceWithEnv(env = {}) {
 
     delete require.cache[envPath];
     delete require.cache[servicePath];
+    delete require.cache[routingPath];
+    delete require.cache[modelServicePath];
 
     const service = require('../features/twitter-core/translation_service.js');
 
@@ -18,9 +22,16 @@ function loadServiceWithEnv(env = {}) {
 }
 
 describe('translation_service', () => {
+    const originalModelServiceEnabled = process.env.MODEL_SERVICE_ENABLED;
+
     afterEach(() => {
         delete global.fetch;
         jest.restoreAllMocks();
+        if (originalModelServiceEnabled === undefined) {
+            delete process.env.MODEL_SERVICE_ENABLED;
+        } else {
+            process.env.MODEL_SERVICE_ENABLED = originalModelServiceEnabled;
+        }
     });
 
     test('shouldTranslateMetadata only enables API-surfaced translations', () => {
@@ -230,6 +241,7 @@ describe('translation_service', () => {
     });
 
     test('translateTextToEnglish rejects refusal-style non-translation responses', async () => {
+        process.env.MODEL_SERVICE_ENABLED = 'false';
         const { translateTextToEnglish } = loadServiceWithEnv({
             OLLAMA_TRANSLATION_MODEL: 'translategemma:4b',
         });
@@ -249,6 +261,7 @@ describe('translation_service', () => {
     });
 
     test('translateText supports arbitrary target languages', async () => {
+        process.env.MODEL_SERVICE_ENABLED = 'false';
         const { translateText } = loadServiceWithEnv({
             OLLAMA_TRANSLATION_MODEL: 'translategemma:4b',
         });
@@ -276,6 +289,7 @@ describe('translation_service', () => {
     });
 
     test('translateMetadataBatchToEnglish applies existing API translations and guarded fallbacks', async () => {
+        process.env.MODEL_SERVICE_ENABLED = 'false';
         const { translateMetadataBatchToEnglish } = loadServiceWithEnv({
             OLLAMA_TRANSLATION_MODEL: 'translategemma:4b',
         });
@@ -376,6 +390,7 @@ describe('translation_service', () => {
     });
 
     test('enrichMetadataWithTranslation generates fallback translation for strong non-English text', async () => {
+        process.env.MODEL_SERVICE_ENABLED = 'false';
         const { enrichMetadataWithTranslation, buildDisplayText } = loadServiceWithEnv({
             OLLAMA_TRANSLATION_MODEL: 'translategemma:4b',
         });
@@ -409,6 +424,7 @@ describe('translation_service', () => {
     });
 
     test('enrichMetadataWithTranslation generates fallback translation for Latin-script text with diacritics', async () => {
+        process.env.MODEL_SERVICE_ENABLED = 'false';
         const { enrichMetadataWithTranslation, buildDisplayText } = loadServiceWithEnv({
             OLLAMA_TRANSLATION_MODEL: 'translategemma:4b',
         });

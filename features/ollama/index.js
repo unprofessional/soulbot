@@ -1,5 +1,6 @@
-const { usesChatGpt } = require('../openai/routing');
+const { usesChatGpt, usesModelService } = require('../openai/routing');
 const { generateText: generateChatGptText } = require('../openai/inference');
+const { generateText: generateModelServiceText } = require('../model_service/inference');
 const {
     ollamaHost, ollamaPort, ollamaChatEndpoint, ollamaGenerateEndpoint, soulbotUserId,
 } = require('../../config/env_config.js');
@@ -541,6 +542,7 @@ function buildSummaryPrompt(summaryInput = [], model = summaryModel) {
 async function generateText(prompt, model = chatModel, task) {
     assertGeneralLlmInferenceEnabled(task);
     if (usesChatGpt(task)) return generateChatGptText(prompt, task);
+    if (usesModelService(task)) return generateModelServiceText(prompt, task);
 
     const url = `http://${ollamaHost}:${ollamaPort}/${ollamaGenerateEndpoint}`;
     const requestBody = {

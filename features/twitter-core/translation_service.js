@@ -5,8 +5,9 @@ const {
     ollamaTranslationModel,
 } = require('../../config/env_config.js');
 const { normalizeTranslation } = require('./fxvx_normalize.js');
-const { usesChatGpt } = require('../openai/routing');
+const { usesChatGpt, usesModelService } = require('../openai/routing');
 const { generateText: generateChatGptText, getModel } = require('../openai/inference');
+const { generateText: generateModelServiceText } = require('../model_service/inference');
 
 const ENGLISH_LANGUAGE_RE = /^en(?:[-_]|$)/i;
 const NON_TRANSLATABLE_LANGUAGE_RE = /^(?:zxx|und)(?:[-_]|$)/i;
@@ -371,6 +372,19 @@ async function translateText({
         }
         log?.('[translation] translation complete', {
             sourceLanguage, targetLanguage, model: getModel('translation'),
+            charsIn: text.length, charsOut: translatedText.length,
+        });
+        return translatedText;
+    }
+    if (usesModelService('translation')) {
+        const translatedText = normalizeWhitespace(purpose === 'speak-english'
+            ? await generateModelServiceText(text, 'translation', { instructions: buildSpeakEnglishInstructions() })
+            : await generateModelServiceText(prompt, 'translation'));
+        if (!translatedText || isLikelyTranslationFailure(translatedText)) {
+            throw new Error('Model service returned an empty translation, refusal, or non-translation response');
+        }
+        log?.('[translation] translation complete', {
+            sourceLanguage, targetLanguage, provider: 'model-service',
             charsIn: text.length, charsOut: translatedText.length,
         });
         return translatedText;
