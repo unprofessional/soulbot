@@ -207,14 +207,18 @@ test('ten-role discovery stays within Discord embed budget and lists all roles i
     expect(content.length).toBeLessThanOrEqual(6000); expect(content).toContain('more; see Rules');
 });
 
-test('effect configuration previews additive rewards and whole-role punishment before saving', async () => {
+test('effect configuration previews whole-role replacement for rewards and punishments before saving', async () => {
     const i = interaction('configure', true, { 'reward-role': 'new-role', 'punishment-role': 'r' });
     const roles = await i.guild.roles.fetch();
     for (const role of roles.values()) Object.assign(role, { guild: i.guild, position: 1 });
     i.guild.members.me.permissions = { has: () => true };
     i.guild.members.me.roles = { highest: { position: 10 } };
     await command.execute(i);
-    expect(text(i)).toContain('keep existing roles'); expect(text(i)).toContain('removes ALL removable roles');
+    expect(text(i)).toContain('Reward: correct count removes ALL removable roles, then adds <@&new-role>');
+    expect(text(i)).toContain('Punishment: any counting mistake removes ALL removable roles');
+    expect(text(i)).not.toContain('keep existing roles');
+    const confirm = i.editReply.mock.calls.at(-1)[0].components[0].toJSON().components[0];
+    expect(confirm.style).toBe(4);
     expect(service.dao.manage).not.toHaveBeenCalled();
     await ui.handleComponent(click(i, control(i, 'Confirm change')));
     expect(service.dao.manage).toHaveBeenCalledWith('g', 'c', 'u', 'configure', expect.objectContaining({ rewardRoleId: 'new-role', punishmentRoleId: 'r' }));
@@ -249,4 +253,15 @@ test.each(['retry-effects', 'cancel-effects'])('%s requires management permissio
     expect(service.dao.manage).not.toHaveBeenCalled();
     await ui.handleComponent(click(allowed, control(allowed, 'Confirm change')));
     expect(service.dao.manage).toHaveBeenCalledWith('g', 'c', 'u', action, expect.anything());
+});
+
+test('reward-only configuration warns about removing all roles and uses a danger confirmation', async () => {
+    const i = interaction('configure', true, { 'reward-role': 'new-role' });
+    const role = await i.guild.roles.fetch('new-role'); Object.assign(role, { guild: i.guild, position: 1 });
+    i.guild.members.me.permissions = { has: () => true }; i.guild.members.me.roles = { highest: { position: 10 } };
+    await command.execute(i);
+    expect(text(i)).toContain('correct count removes ALL removable roles, then adds <@&new-role>');
+    expect(text(i)).not.toContain('keep existing roles');
+    expect(i.editReply.mock.calls.at(-1)[0].components[0].toJSON().components[0].style).toBe(4);
+    expect(service.dao.manage).not.toHaveBeenCalled();
 });

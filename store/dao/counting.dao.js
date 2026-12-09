@@ -90,7 +90,7 @@ class CountingDAO {
                     await client.query(`INSERT INTO counting_role_action(game_id,guild_id,channel_id,member_id,kind,to_role_id,trigger_message_id,outcome,role_ids)
                         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
                     [game.id, guildId, channelId, attempt.authorId, kind, destination, attempt.messageId, result.outcome,
-                        kind === 'punishment' ? membership.roleIds.filter(id => id !== guildId) : []]);
+                        membership.roleIds.filter(id => id !== guildId)]);
                 }
                 return { ...result, game, roleAction: Boolean(destination) };
             });

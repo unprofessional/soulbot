@@ -119,42 +119,41 @@ class RoleEffects {
         const problem = removalProblem(destination, guild);
         if (problem) throw new Error(`Destination role unavailable: ${problem}`);
         const reason = `Counting ${action.kind} in channel ${action.channel_id} (${action.outcome}; message ${action.trigger_message_id})`;
-        if (action.kind === 'punishment') {
-            if (!action.planned) {
-                // Include roles from earlier queued rewards; freeze before the first removal.
-                action.role_ids = [...member.roles.cache.keys()].filter(id => id !== guild.id);
-                action.planned = true;
-                await this.checkpoint(action, db);
-            }
-            for (const id of action.role_ids) {
-                if (action.progress[id] === 'done') continue;
-                if (!member.roles.cache.has(id)) { action.progress[id] = 'done'; await this.checkpoint(action, db); continue; }
-                const role = guild.roles.cache.get(id);
-                const cannotRemove = removalProblem(role, guild);
-                if (cannotRemove || action.progress[id] === 'started') {
-                    // An interrupted API request may already have removed a role later re-granted.
-                    // Never strip it again on an ambiguous retry; expose the retained exception.
-                    action.exceptions[id] = `Role ${id} retained: ${cannotRemove || 'previous removal outcome uncertain; manager review needed'}`;
-                    action.progress[id] = 'done';
-                    await this.checkpoint(action, db);
-                    continue;
-                }
-                action.progress[id] = 'started';
-                await this.checkpoint(action, db);
-                try { await member.roles.remove(id, reason); }
-                catch (error) {
-                    // A definitive Discord refusal made no mutation; it is safe to retry.
-                    if (error.status >= 400 && error.status < 500 && error.status !== 429) {
-                        delete action.progress[id];
-                        await this.checkpoint(action, db);
-                    }
-                    throw error;
-                }
+        if (!action.planned) {
+            // Include roles from earlier queued rewards; freeze before the first removal.
+            action.role_ids = [...member.roles.cache.keys()].filter(id => id !== guild.id);
+            action.planned = true;
+            await this.checkpoint(action, db);
+        }
+        for (const id of action.role_ids) {
+            if (action.progress[id] === 'done') continue;
+            if (!member.roles.cache.has(id)) { action.progress[id] = 'done'; await this.checkpoint(action, db); continue; }
+            const role = guild.roles.cache.get(id);
+            const cannotRemove = removalProblem(role, guild);
+            if (cannotRemove || action.progress[id] === 'started') {
+                // An interrupted API request may already have removed a role later re-granted.
+                // Never strip it again on an ambiguous retry; expose the retained exception.
+                action.exceptions[id] = `Role ${id} retained: ${cannotRemove || 'previous removal outcome uncertain; manager review needed'}`;
                 action.progress[id] = 'done';
                 await this.checkpoint(action, db);
+                continue;
             }
+            action.progress[id] = 'started';
+            await this.checkpoint(action, db);
+            try { await member.roles.remove(id, reason); }
+            catch (error) {
+                // A definitive Discord refusal made no mutation; it is safe to retry.
+                if (error.status >= 400 && error.status < 500 && error.status !== 429) {
+                    delete action.progress[id];
+                    await this.checkpoint(action, db);
+                }
+                throw error;
+            }
+            action.progress[id] = 'done';
+            await this.checkpoint(action, db);
         }
-        if (action.kind === 'punishment' || !member.roles.cache.has(action.to_role_id)) await member.roles.add(action.to_role_id, reason);
+        // Always ensure-add: the destination may have been held and removed above.
+        await member.roles.add(action.to_role_id, reason);
     }
 }
 module.exports = { RoleEffects, removalProblem, validateEffects };

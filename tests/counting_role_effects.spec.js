@@ -23,17 +23,8 @@ function fixture() {
     const worker = new RoleEffects({ db: { connect: async () => db, query: db.query }, client });
     return { worker, guild, member, action, db, roles, client };
 }
-test('reward adds only its destination and leaves unrelated roles intact', async () => {
-    const { worker, action, member, db } = fixture(); action.kind = 'reward';
-    member.roles.cache.delete('destination');
-    await worker.apply(action, db);
-    expect(member.roles.remove).not.toHaveBeenCalled();
-    expect(member.roles.add).toHaveBeenCalledWith('destination', expect.stringContaining('reward'));
-    expect(member.roles.cache.has('mod')).toBe(true);
-    await worker.apply(action, db); expect(member.roles.add).toHaveBeenCalledTimes(1);
-});
-test('punishment strips unrelated/mod roles, then adds destination, retaining immutable roles explicitly', async () => {
-    const { worker, action, member, db } = fixture();
+test.each(['reward', 'punishment'])('%s strips unrelated/mod roles, then adds destination, retaining immutable roles explicitly', async kind => {
+    const { worker, action, member, db } = fixture(); action.kind = kind;
     await worker.apply(action, db);
     expect(member.roles.remove.mock.calls.map(c => c[0])).toEqual(['team', 'mod', 'destination']);
     expect(member.roles.add).toHaveBeenCalledWith('destination', expect.stringContaining('format; message m'));
@@ -42,8 +33,8 @@ test('punishment strips unrelated/mod roles, then adds destination, retaining im
     expect(action.exceptions).toEqual({ managed: expect.stringContaining('integration'), high: expect.stringContaining('highest role') });
     expect(Object.values(action.progress)).toEqual(['done', 'done', 'done', 'done', 'done']);
 });
-test('destination-add failure preserves removal checkpoints; retries do not strip later grants', async () => {
-    const { worker, action, member, db, roles } = fixture();
+test.each(['reward', 'punishment'])('%s destination-add failure preserves removal checkpoints; retries do not strip later grants', async kind => {
+    const { worker, action, member, db, roles } = fixture(); action.kind = kind;
     member.roles.add.mockRejectedValueOnce(new Error('API down'));
     await expect(worker.apply(action, db)).rejects.toThrow('API down');
     expect(action.progress.mod).toBe('done');
@@ -53,8 +44,8 @@ test('destination-add failure preserves removal checkpoints; retries do not stri
     expect(member.roles.remove).not.toHaveBeenCalled();
     expect(member.roles.cache.has('mod')).toBe(true); expect(member.roles.cache.has('later')).toBe(true);
 });
-test('crash during removal never blindly strips a potentially re-granted role', async () => {
-    const { worker, action, member, db } = fixture(); action.progress.team = 'started';
+test.each(['reward', 'punishment'])('%s crash during removal never blindly strips a potentially re-granted role', async kind => {
+    const { worker, action, member, db } = fixture(); action.kind = kind; action.progress.team = 'started';
     await worker.apply(action, db);
     expect(member.roles.remove.mock.calls.map(c => c[0])).not.toContain('team');
     expect(action.exceptions.team).toContain('uncertain');
@@ -117,8 +108,8 @@ test('startup waits for Discord readiness; stop waits for in-flight work and sup
 });
 
 
-test('first execution captures roles from earlier rewards before freezing its removal plan', async () => {
-    const { worker, action, member, db, roles } = fixture();
+test.each(['reward', 'punishment'])('%s first execution captures roles from earlier effects before freezing its removal plan', async kind => {
+    const { worker, action, member, db, roles } = fixture(); action.kind = kind;
     action.planned = false; action.role_ids = ['team']; member.roles.cache.set('later', roles.get('later'));
     await worker.apply(action, db);
     expect(action.planned).toBe(true); expect(action.role_ids).toContain('later');
@@ -141,4 +132,14 @@ test.each([true, false])('retry eligibility uses database due=%s rather than the
     action.next_attempt_at = new Date(due ? '2100-01-01T00:00:00Z' : '1970-01-01T00:00:00Z');
     worker.apply = jest.fn(); await worker.execute(action);
     expect(worker.apply).toHaveBeenCalledTimes(due ? 1 : 0);
+});
+
+
+test('an old queued unplanned reward captures current roles even with an empty original role list', async () => {
+    const { worker, action, member, db } = fixture();
+    action.kind = 'reward'; action.planned = false; action.role_ids = [];
+    await worker.apply(action, db);
+    expect(member.roles.remove.mock.calls.map(c => c[0])).toEqual(['team', 'mod', 'destination']);
+    expect(member.roles.add).toHaveBeenCalledWith('destination', expect.stringContaining('Counting reward'));
+    expect(action.planned).toBe(true);
 });

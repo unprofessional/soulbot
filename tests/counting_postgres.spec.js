@@ -221,6 +221,36 @@ suite('counting PostgreSQL integration (disposable database)', () => {
         expect((await dao.get(guild.id, 'recover-c')).current_count).toBe(0);
     });
 
+    test('reward removes roles before adding destination and resumes after restart without wiping later grants', async () => {
+        const { RoleEffects } = require('../features/counting/role_effects.js');
+        const guild = { id: 'reward-replace-g', members: {}, roles: {} };
+        const roles = new Map(['team', 'mod', 'reward'].map(id => [id, { id, guild, position: 1 }]));
+        const member = { user: { bot: false }, roles: { cache: new Map(roles) } }; // already holds reward
+        member.roles.remove = jest.fn(async id => member.roles.cache.delete(id));
+        member.roles.add = jest.fn().mockRejectedValueOnce(Error('injected reward add failure'))
+            .mockImplementation(async id => member.roles.cache.set(id, roles.get(id)));
+        guild.members = { me: { permissions: { has: () => true }, roles: { highest: { position: 10 } } },
+            fetchMe: jest.fn(), fetch: async () => member };
+        guild.roles = { cache: roles, fetch: async id => id ? roles.get(id) : roles };
+        const client = { isReady: () => true, guilds: { fetch: async () => guild } };
+        await dao.manage(guild.id, 'reward-c', 'admin', 'setup', { roleId: 'team' });
+        await dao.manage(guild.id, 'reward-c', 'admin', 'configure', { rewardRoleId: 'reward' });
+        expect((await dao.submit(guild.id, 'reward-c', { messageId: 'reward-replace-one', authorId: 'member', content: '1' },
+            async () => ({ eligible: true, roleIds: [...member.roles.cache.keys()] }))).outcome).toBe('accepted');
+        await new RoleEffects({ db: pool, client }).drain();
+        expect(member.roles.remove.mock.calls.map(c => c[0])).toEqual(['team', 'mod', 'reward']);
+        const action = (await pool.query("SELECT * FROM counting_role_action WHERE trigger_message_id='reward-replace-one'")).rows[0];
+        expect(action).toMatchObject({ kind: 'reward', planned: true, state: 'pending', progress: { team: 'done', mod: 'done', reward: 'done' } });
+        member.roles.cache.set('mod', roles.get('mod')); member.roles.remove.mockClear();
+        await pool.query('UPDATE counting_role_action SET next_attempt_at=NOW() WHERE id=$1', [action.id]);
+        await new RoleEffects({ db: pool, client }).drain();
+        expect(member.roles.remove).not.toHaveBeenCalled();
+        expect([...member.roles.cache.keys()]).toEqual(['mod', 'reward']);
+        expect((await pool.query('SELECT state FROM counting_role_action WHERE id=$1', [action.id])).rows[0].state).toBe('done');
+        expect((await dao.get(guild.id, 'reward-c')).current_count).toBe(1);
+        expect((await new CountingViewsDAO(pool).top(guild.id, 'reward-c')).entries[0].contributions).toBe('1');
+    });
+
     test('unresolved eligibility holds no channel, row, or cross-channel member lock', async () => {
         await dao.manage('lookup-g', 'lookup-c', 'admin', 'setup', { roleId: 'old' });
         await dao.manage('lookup-g', 'lookup-c', 'admin', 'configure', { rewardRoleId: 'reward' });
