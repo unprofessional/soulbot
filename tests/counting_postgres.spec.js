@@ -221,6 +221,39 @@ suite('counting PostgreSQL integration (disposable database)', () => {
         expect((await dao.get(guild.id, 'recover-c')).current_count).toBe(0);
     });
 
+    test('unresolved eligibility holds no channel, row, or cross-channel member lock', async () => {
+        await dao.manage('lookup-g', 'lookup-c', 'admin', 'setup', { roleId: 'old' });
+        await dao.manage('lookup-g', 'lookup-c', 'admin', 'configure', { rewardRoleId: 'reward' });
+        let finish, entered;
+        const waiting = new Promise(resolve => { entered = resolve; });
+        const eligibility = jest.fn(observed => {
+            if (eligibility.mock.calls.length === 1) {
+                entered(); return new Promise(resolve => { finish = resolve; });
+            }
+            return Promise.resolve({ eligible: observed.role_ids.includes('new'), roleIds: ['new'] });
+        });
+        const work = dao.submit('lookup-g', 'lookup-c', { messageId: 'lookup-count', authorId: 'member', content: '1' }, eligibility);
+        await waiting;
+        const probe = await pool.connect();
+        try {
+            await probe.query('BEGIN');
+            const locks = await probe.query(`SELECT
+                pg_try_advisory_xact_lock(hashtextextended('counting:lookup-g:lookup-c',0)) AS channel,
+                pg_try_advisory_xact_lock(hashtextextended('counting-member:lookup-g:member',0)) AS member`);
+            expect(locks.rows[0]).toEqual({ channel: true, member: true });
+            await probe.query("SELECT id FROM counting_game WHERE guild_id='lookup-g' AND channel_id='lookup-c' FOR UPDATE NOWAIT");
+            await probe.query('ROLLBACK');
+            await dao.manage('lookup-g', 'lookup-c', 'admin', 'role-add', { roleId: 'new' });
+            await dao.manage('lookup-g', 'lookup-c', 'admin', 'role-remove', { roleId: 'old' });
+        } finally {
+            await probe.query('ROLLBACK'); probe.release();
+            finish({ eligible: false, roleIds: ['new'] });
+        }
+        expect((await work).outcome).toBe('accepted'); // refreshed against the changed allowed roles
+        expect(eligibility).toHaveBeenCalledTimes(2);
+        expect((await pool.query("SELECT COUNT(*)::int AS n FROM counting_role_action WHERE trigger_message_id='lookup-count'")).rows[0].n).toBe(1);
+    });
+
     test('legacy upgrade is atomic, repeatable and preserves existing game/event identities', async () => {
         const client = await pool.connect();
         try {

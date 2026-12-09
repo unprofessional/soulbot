@@ -73,9 +73,9 @@ class RoleEffects {
             locked = (await db.query('SELECT pg_try_advisory_lock(hashtextextended($1,0)) AS locked', [key])).rows[0].locked;
             if (!locked) return;
             // Recheck after acquiring the member lock (an intake transaction may have committed).
-            const action = (await db.query(`SELECT * FROM counting_role_action WHERE guild_id=$1 AND member_id=$2
+            const action = (await db.query(`SELECT *,next_attempt_at<=NOW() AS due FROM counting_role_action WHERE guild_id=$1 AND member_id=$2
                 AND state IN ('pending','failed') ORDER BY id LIMIT 1`, [candidate.guild_id, candidate.member_id])).rows[0];
-            if (!action || action.id !== candidate.id || action.state !== 'pending' || new Date(action.next_attempt_at) > new Date()) return;
+            if (!action || action.id !== candidate.id || action.state !== 'pending' || !action.due) return;
             if (this.stopped || !this.accepting()) return;
             // All earlier member intents are now visible. Release before any Discord I/O;
             // counting transactions must never wait for slow role API requests.

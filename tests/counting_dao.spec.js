@@ -8,13 +8,14 @@ beforeEach(() => {
         if (sql.includes('SELECT id')) return { rowCount: 0 };
         return { rows: [], rowCount: 1 };
     }), release: jest.fn() };
-    dao = new CountingDAO({ connect: jest.fn(async () => client) });
+    dao = new CountingDAO({ query: (...args) => client.query(...args), connect: jest.fn(async () => client) });
 });
 const attempt = { authorId: 'b', messageId: 'm', content: '2' };
 test('commits acceptance and its deduplication ledger in one locked transaction', async () => {
     const result = await dao.submit('g', 'c', attempt, async () => true);
     expect(result.outcome).toBe('accepted');
-    const queries = client.query.mock.calls.map(c => c[0]);
+    const all = client.query.mock.calls.map(c => c[0]);
+    const queries = all.slice(all.indexOf('BEGIN'));
     expect(queries[0]).toBe('BEGIN');
     expect(queries[1]).toContain('pg_advisory_xact_lock');
     expect(queries[2]).toContain('FOR UPDATE');
@@ -148,4 +149,46 @@ describe('optional role actions', () => {
         const { snapshot } = require('../store/dao/counting.dao.js');
         expect(snapshot({ ...game, reward_role_id: 'x' })).not.toEqual(snapshot({ ...game, reward_role_id: 'y' }));
     });
+});
+
+test('unresolved Discord eligibility borrows no transaction connection and holds no database locks', async () => {
+    let finish, entered;
+    const waiting = new Promise(resolve => { entered = resolve; });
+    const work = dao.submit('g', 'c', attempt, () => { entered(); return new Promise(resolve => { finish = resolve; }); });
+    await waiting;
+    expect(dao.db.connect).not.toHaveBeenCalled();
+    expect(client.query.mock.calls.some(([sql]) => /BEGIN|advisory|FOR UPDATE/.test(sql))).toBe(false);
+    finish(true); expect((await work).outcome).toBe('accepted');
+});
+test('changed allowed roles refresh eligibility outside locks before evaluating the current game', async () => {
+    let current = { ...game, role_ids: ['old'], reward_role_id: 'reward', punishment_role_id: 'punishment' };
+    client.query.mockImplementation(async sql => sql.includes('SELECT *') ? { rows: [{ ...current }] } : { rows: [], rowCount: 0 });
+    const eligibility = jest.fn(async observed => {
+        // Neither callback may run while a transaction connection is checked out.
+        expect(dao.db.connect.mock.calls.length).toBe(client.release.mock.calls.length);
+        if (observed.role_ids.includes('old')) {
+            current = { ...current, role_ids: ['new'] };
+            return { eligible: true, roleIds: ['old'] };
+        }
+        return { eligible: false, roleIds: ['old'] };
+    });
+    const result = await dao.submit('g', 'c', attempt, eligibility);
+    expect(result.outcome).toBe('ineligible'); expect(eligibility).toHaveBeenCalledTimes(2);
+    expect(client.query.mock.calls.filter(([sql]) => sql.includes('INSERT INTO counting_event'))).toHaveLength(1);
+    expect(client.query.mock.calls.find(([sql]) => sql.includes('INSERT INTO counting_role_action'))[1][4]).toBe('punishment');
+});
+test('progress changes during the unlocked lookup use the current count without another Discord read', async () => {
+    let current = { ...game };
+    client.query.mockImplementation(async sql => sql.includes('SELECT *') ? { rows: [{ ...current }] } : { rows: [], rowCount: 0 });
+    const eligibility = jest.fn(async () => { current = { ...current, current_count: '2' }; return true; });
+    expect((await dao.submit('g', 'c', attempt, eligibility)).outcome).toBe('reset');
+    expect(eligibility).toHaveBeenCalledTimes(1);
+});
+test('repeated eligibility edits stop without recording or punishing the attempt', async () => {
+    let current = { ...game, role_ids: ['a'] };
+    client.query.mockImplementation(async sql => sql.includes('SELECT *') ? { rows: [{ ...current }] } : { rows: [], rowCount: 0 });
+    await expect(dao.submit('g', 'c', attempt, async () => {
+        current = { ...current, role_ids: [current.role_ids[0] === 'a' ? 'b' : 'a'] }; return true;
+    })).rejects.toThrow('Your number was not counted');
+    expect(client.query.mock.calls.some(([sql]) => sql.startsWith('INSERT'))).toBe(false);
 });

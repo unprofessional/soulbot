@@ -48,39 +48,57 @@ class CountingDAO {
         [game.id, game.history_id, game.run_id, game.version, kind, actor, messageId, number, JSON.stringify(detail)]);
     }
     async submit(guildId, channelId, attempt, eligibility) {
-        return this.transaction(guildId, channelId, async (client, game) => {
-            if (!game) return null;
-            // Recheck under the manager/submission lock: retirement or pause can race intake.
-            if (!shouldHandle(game, attempt)) return { outcome: 'ignored', game };
-            const duplicate = await client.query('SELECT id FROM counting_event WHERE message_id=$1', [attempt.messageId]);
-            if (duplicate.rowCount) return { outcome: 'duplicate', game };
-            // Shares a lock with the effect worker: member actions commit in order across channels.
-            if (game.reward_role_id || game.punishment_role_id) await client.query(
-                'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`counting-member:${guildId}:${attempt.authorId}`]);
-            const membership = game.state === 'active' ? await eligibility(game) : false;
-            const eligible = typeof membership === 'object' ? membership.eligible : membership;
-            const result = evaluate(game, { ...attempt, eligible });
-            if (result.outcome === 'accepted') {
-                await client.query(`UPDATE counting_game SET current_count=$2, record=GREATEST(record,$2),last_author_id=$3,last_message_id=$4 WHERE id=$1`,
-                    [game.id, result.number, attempt.authorId, attempt.messageId]);
-            } else if (result.outcome === 'reset') {
-                await client.query('UPDATE counting_game SET current_count=0,run_id=run_id+1,last_author_id=NULL,last_message_id=NULL WHERE id=$1', [game.id]);
+        const retry = Symbol('refresh eligibility');
+        for (let tries = 0; tries < 3; tries++) {
+            const observed = await this.get(guildId, channelId);
+            if (!observed) return null;
+            // Both the pool query and Discord callback complete before borrowing a transaction
+            // connection or acquiring channel/member locks. Recheck deduplication under lock too.
+            if (shouldHandle(observed, attempt)) {
+                const duplicate = await this.db.query('SELECT id FROM counting_event WHERE message_id=$1', [attempt.messageId]);
+                if (duplicate.rowCount) return { outcome: 'duplicate', game: observed };
             }
-            // Every attempted message is deduplicated, including reset-causing mistakes.
-            await this.event(client, game, result.outcome, attempt.authorId, attempt.messageId, result.number);
-            const kind = result.outcome === 'accepted' ? 'reward'
-                : ['wrong', 'reset', 'format', 'ineligible', 'alternation', 'limit'].includes(result.outcome) ? 'punishment' : null;
-            const destination = kind && game[`${kind}_role_id`];
-            if (destination) {
-                if (!Array.isArray(membership?.roleIds)) throw new Error('Role effect requires a live member role snapshot.');
-                await client.query(`INSERT INTO counting_role_action(game_id,guild_id,channel_id,member_id,kind,to_role_id,trigger_message_id,outcome,role_ids)
-                    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-                [game.id, guildId, channelId, attempt.authorId, kind, destination, attempt.messageId, result.outcome,
-                    kind === 'punishment' ? membership.roleIds.filter(id => id !== guildId) : []]);
-            }
-            return { ...result, game, roleAction: Boolean(destination) };
-        });
+            const membership = observed.state === 'active' && shouldHandle(observed, attempt) ? await eligibility(observed) : false;
+            const result = await this.transaction(guildId, channelId, async (client, game) => {
+                if (!game) return null;
+                // Recheck under the manager/submission lock: retirement or pause can race intake.
+                if (!shouldHandle(game, attempt)) return { outcome: 'ignored', game };
+                const duplicate = await client.query('SELECT id FROM counting_event WHERE message_id=$1', [attempt.messageId]);
+                if (duplicate.rowCount) return { outcome: 'duplicate', game };
+                // Eligibility depends on game identity, active state and allowed roles, not count progress.
+                // Re-fetch outside all locks if a manager changed any of those during Discord reads.
+                if (game.id !== observed.id || game.state !== observed.state ||
+                    JSON.stringify(rolesOf(game)) !== JSON.stringify(rolesOf(observed))) return retry;
+                // Shares a lock with the effect worker: member actions commit in order across channels.
+                if (game.reward_role_id || game.punishment_role_id) await client.query(
+                    'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`counting-member:${guildId}:${attempt.authorId}`]);
+                const eligible = typeof membership === 'object' ? membership.eligible : membership;
+                const result = evaluate(game, { ...attempt, eligible });
+                if (result.outcome === 'accepted') {
+                    await client.query(`UPDATE counting_game SET current_count=$2, record=GREATEST(record,$2),last_author_id=$3,last_message_id=$4 WHERE id=$1`,
+                        [game.id, result.number, attempt.authorId, attempt.messageId]);
+                } else if (result.outcome === 'reset') {
+                    await client.query('UPDATE counting_game SET current_count=0,run_id=run_id+1,last_author_id=NULL,last_message_id=NULL WHERE id=$1', [game.id]);
+                }
+                // Every attempted message is deduplicated, including reset-causing mistakes.
+                await this.event(client, game, result.outcome, attempt.authorId, attempt.messageId, result.number);
+                const kind = result.outcome === 'accepted' ? 'reward'
+                    : ['wrong', 'reset', 'format', 'ineligible', 'alternation', 'limit'].includes(result.outcome) ? 'punishment' : null;
+                const destination = kind && game[`${kind}_role_id`];
+                if (destination) {
+                    if (!Array.isArray(membership?.roleIds)) throw new Error('Role effect requires a live member role snapshot.');
+                    await client.query(`INSERT INTO counting_role_action(game_id,guild_id,channel_id,member_id,kind,to_role_id,trigger_message_id,outcome,role_ids)
+                        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+                    [game.id, guildId, channelId, attempt.authorId, kind, destination, attempt.messageId, result.outcome,
+                        kind === 'punishment' ? membership.roleIds.filter(id => id !== guildId) : []]);
+                }
+                return { ...result, game, roleAction: Boolean(destination) };
+            });
+            if (result !== retry) return result;
+        }
+        throw invalid('Counting eligibility changed repeatedly. Your number was not counted; check /counting current and retry.');
     }
+
     async manage(guildId, channelId, actor, action, options = {}) {
         return this.transaction(guildId, channelId, async (client, game) => {
             if (Object.hasOwn(options, 'expected') && JSON.stringify(snapshot(game)) !== JSON.stringify(options.expected)) {

@@ -13,7 +13,7 @@ function fixture() {
         fetchMe: jest.fn(), fetch: jest.fn(async () => member) };
     const action = { id: '1', guild_id: 'g', channel_id: 'c', member_id: 'u', to_role_id: 'destination',
         kind: 'punishment', outcome: 'format', trigger_message_id: 'm', role_ids: ['team', 'mod', 'destination', 'managed', 'high'],
-        planned: true, progress: {}, exceptions: {}, state: 'pending', attempts: 0, next_attempt_at: new Date(0) };
+        planned: true, progress: {}, exceptions: {}, state: 'pending', due: true, attempts: 0, next_attempt_at: new Date(0) };
     const db = { query: jest.fn(async sql => {
         if (sql.includes('AS locked')) return { rows: [{ locked: true }] };
         if (sql.includes('SELECT *')) return { rows: [action] };
@@ -133,4 +133,12 @@ test('definitive Discord refusal retries the unfinished removal after permission
     expect(action.progress.team).toBeUndefined();
     await worker.apply(action, db); expect(member.roles.cache.has('team')).toBe(false);
     expect(action.exceptions.team).toBeUndefined();
+});
+
+test.each([true, false])('retry eligibility uses database due=%s rather than the bot host clock', async due => {
+    const { worker, action } = fixture();
+    action.due = due;
+    action.next_attempt_at = new Date(due ? '2100-01-01T00:00:00Z' : '1970-01-01T00:00:00Z');
+    worker.apply = jest.fn(); await worker.execute(action);
+    expect(worker.apply).toHaveBeenCalledTimes(due ? 1 : 0);
 });
