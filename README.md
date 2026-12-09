@@ -10,10 +10,10 @@ SOULbot runs as a Docker Compose service. Secrets are managed via [Infisical](ht
 
 ### Notes
 
-- Tweet renders prefer translations surfaced by the Twitter metadata API, with a guarded Ollama fallback for non-English posts whose API translation is missing
-- Tweet/X translation rendering can use the small `translategemma:4b` fallback model when API-provided translations are missing
-- Set `OLLAMA_TRANSLATION_MODEL` if you want to override the default translation/cleanup model
-- General LLM inference is disabled by default so GPU-backed chat, summary, standalone translation, speak-english cleanup, vision, and Chroma/RAG paths do not load GPU models. Set `GENERAL_LLM_INFERENCE_ENABLED=true` only when intentionally re-enabling those GPU features; ChatGPT-routed tasks can be enabled separately.
+- Tweet renders prefer translations surfaced by the Twitter metadata API, with a guarded model-service fallback for non-English posts whose API translation is missing (legacy Ollama when the model service is disabled)
+- Summary and standalone translation/speak-english cleanup default to the local model service (OpenAI-compatible llama.cpp/Qwen4 endpoint). Configure `MODEL_SERVICE_URL` (default `http://127.0.0.1:8899/v1`), `MODEL_SERVICE_MODEL` (default `qwen4`), and per-task overrides `MODEL_SERVICE_SUMMARY_MODEL` / `MODEL_SERVICE_TRANSLATION_MODEL`. `MODEL_SERVICE_TIMEOUT_MS` bounds each request (default 120000). The service must be reachable from the bot container (LAN bind or host networking); it binds loopback by default.
+- Set `MODEL_SERVICE_ENABLED=false` to force the legacy Ollama path for summary/translation. Set `OLLAMA_TRANSLATION_MODEL` to override the legacy translation/cleanup model (`translategemma:4b` by default).
+- Chat, vision, and Chroma/RAG remain on their existing providers. Legacy GPU-backed Ollama inference is disabled by default: set `GENERAL_LLM_INFERENCE_ENABLED=true` only when intentionally re-enabling those GPU paths. Model-service summary/translation and ChatGPT-routed tasks are admitted regardless of that flag; `CHATGPT_TASKS` opt-in takes precedence over the model service per task.
 - The bot exposes health endpoints on `HEALTH_PORT` (default `8080`): `/livez`, `/readyz`, and `/drain`
 - During shutdown the bot marks itself unready, pauses new queued work, waits for active work to finish, then disconnects Discord and closes Postgres
 - A Postgres advisory lock serializes Discord leadership so a new container waits for the old one to stand down before it logs in

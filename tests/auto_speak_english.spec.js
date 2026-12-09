@@ -24,6 +24,7 @@ const { improveEnglishText } = require('../features/twitter-core/translation_ser
 describe('auto speak-english role handler', () => {
     const originalGeneralLlmInferenceEnabled = process.env.GENERAL_LLM_INFERENCE_ENABLED;
     const originalChatGptTasks = process.env.CHATGPT_TASKS;
+    const originalModelServiceEnabled = process.env.MODEL_SERVICE_ENABLED;
 
     beforeEach(() => {
         jest.clearAllMocks();
@@ -43,6 +44,8 @@ describe('auto speak-english role handler', () => {
         }
         if (originalChatGptTasks === undefined) delete process.env.CHATGPT_TASKS;
         else process.env.CHATGPT_TASKS = originalChatGptTasks;
+        if (originalModelServiceEnabled === undefined) delete process.env.MODEL_SERVICE_ENABLED;
+        else process.env.MODEL_SERVICE_ENABLED = originalModelServiceEnabled;
     });
 
     test('detects the speak-english role by name', () => {
@@ -127,6 +130,7 @@ describe('auto speak-english role handler', () => {
 
     test('does not enqueue speak-english cleanup while general LLM inference is disabled', async () => {
         delete process.env.GENERAL_LLM_INFERENCE_ENABLED;
+        process.env.MODEL_SERVICE_ENABLED = 'false';
 
         const message = {
             author: { bot: false, id: '123' },
