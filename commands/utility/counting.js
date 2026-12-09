@@ -9,6 +9,8 @@ const descriptions = {
     configure: 'Change counting rules; omitted options keep current settings.',
     'role-add': 'Allow another role to count here (maximum 10); progress stays.',
     'role-remove': 'Remove an allowed role here; keep at least one. Progress stays.',
+    'cancel-effects': 'Cancel failed role actions here; completed role changes are not undone.',
+    'retry-effects': 'Retry failed role actions here after fixing role permissions.',
     pause: 'Stop counting temporarily while keeping progress.',
     resume: 'Continue a saved game after checking its role and access.',
     reset: 'Preview restarting at 1; best count and lifetime totals stay.',
@@ -27,6 +29,10 @@ for (const [action, description] of Object.entries(descriptions)) {
         if (action === 'configure') {
             sub.addStringOption(o => o.setName('mistakes').setDescription('Wrong-number behavior; leave empty to keep the current rule.').addChoices({ name: 'Keep progress on wrong numbers', value: 'reject' }, { name: 'Restart at 1 on a wrong number', value: 'reset' }));
             sub.addBooleanOption(o => o.setName('consecutive').setDescription('True: allow consecutive turns. False: teammates take turns.'));
+            sub.addRoleOption(o => o.setName('reward-role').setDescription('Correct count: add this role and keep existing roles.'));
+            sub.addRoleOption(o => o.setName('punishment-role').setDescription('Any counting mistake: remove ALL removable roles, then add this role.'));
+            sub.addBooleanOption(o => o.setName('clear-reward').setDescription('True: disable rewards here. Omitted options preserve settings.'));
+            sub.addBooleanOption(o => o.setName('clear-punishment').setDescription('True: disable punishments here. Already queued actions still run.'));
         }
         return sub;
     });

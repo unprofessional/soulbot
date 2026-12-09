@@ -7,6 +7,7 @@ const { buildView } = require('./views.js');
 const { rolesOf, MAX_ROLES } = require('./domain.js');
 const { snapshot } = require('../../store/dao/counting.dao.js');
 const { sessions, ownerOf, button, row, ButtonStyle } = require('./sessions.js');
+const { removalProblem, validateEffects } = require('./role_effects.js');
 const READ = new Set(['help', 'current', 'settings', 'status', 'leaderboard', 'top']);
 function userError(message) { return Object.assign(new Error(message), { userFacing: true }); }
 function payload(text, components = []) {
@@ -75,22 +76,36 @@ async function read(i, action, params, context) {
     const channel = target(context, i.guildId, channelId);
     const game = await service.dao.get(i.guildId, channel.id);
     if (!game) return i.editReply(payload(`**<#${channel.id}> has no counting game.**\n${manager(context) ? 'Open this channel and run /counting setup role:… after preparing an allowed role and access.' : 'Use /counting help to find a team, or ask a server manager to set one up.'}`, [nav(i, null)]));
+    let effectStatus = '';
+    if (action === 'status' && manager(context) && service.getRoleEffects?.()) {
+        try { effectStatus = await service.getRoleEffects().status(game.id); }
+        catch { effectStatus = 'Role action status unavailable; retry /counting status.'; }
+    }
+    if (action === 'status' && manager(context)) {
+        for (const key of ['reward', 'punishment']) {
+            const id = game[`${key}_role_id`];
+            const problem = id && removalProblem(context.roles.get(id), i.guild);
+            if (problem) effectStatus += `\n${key === 'reward' ? 'Reward' : 'Punishment'} unavailable: <@&${id}> — ${problem}. Fix role permissions or clear this setting.`;
+        }
+    }
     const controls = [nav(i, channel.id)];
     if (manager(context) && game.state !== 'retired') controls.push(row(button(i, 'Post channel guide', { action: 'guide', channelId: channel.id })));
-    return i.editReply(payload(copy.readView(action, game, channel, i.guild, context, service.connected(i.guildId, channel.id), service.getNotices()?.status(i.guildId, channel.id)), controls));
+    return i.editReply(payload(copy.readView(action, game, channel, i.guild, context, service.connected(i.guildId, channel.id), service.getNotices()?.status(i.guildId, channel.id)) + (effectStatus ? `\n${effectStatus}` : ''), controls));
 }
 function preview(i, action, channel, game, options, roleId) {
     let description;
     if (action === 'setup') description = `**Start counting in <#${channel.id}> for <@&${roleId}>?**\nStart at **1**. Teammates take turns. Wrong numbers keep progress. Change rules later with /counting configure.\nMembers need that role already; setup does not assign it or change channel access. Only counting posts belong here while active; invalid posts are removed when Soulbot has permission.`;
+    else if (action === 'cancel-effects') description = '**Cancel failed role actions in this channel?**\nOnly failed actions are cancelled. Already completed role changes are not undone. Later actions for those members can proceed.';
+    else if (action === 'retry-effects') description = '**Retry failed role actions in this channel?**\nFix role permissions first. Previously committed actions keep their original destination and removal plan. Later actions for the same member wait until earlier failures are resolved.';
     else if (action === 'reset') description = `**Restart <#${channel.id}> at 1?**\nLast: ${game.current_count}. Best ${game.record} and all accepted contributions for this team history are preserved. The current run and last-turn restriction are cleared.`;
     else if (action === 'retire') description = `**Retire <#${channel.id}>?**\nRemove it from team standings and allow normal chat. Saved progress and contribution history remain. A manager can use ${copy.example('resume', channel.id)} to reactivate it.`;
     else if (action === 'role-add' || action === 'role-remove') description = `**${action === 'role-add' ? 'Allow' : 'Remove'} <@&${options.roleId}> ${action === 'role-add' ? 'in' : 'from'} team <#${channel.id}>?**\nMembers need any one allowed role. The channel keeps its shared count, best, turns, and contributor history; this changes eligibility only. Channel permissions are unchanged.`;
-    else description = `**Change rules in <#${channel.id}>?**\n${copy.rules({ ...game, mistake_policy: options.policy ?? game.mistake_policy, allow_consecutive: options.consecutive ?? game.allow_consecutive })}\nOmitted settings stay unchanged.`;
+    else description = `**Change rules in <#${channel.id}>?**\n${copy.rules({ ...game, mistake_policy: options.policy ?? game.mistake_policy, allow_consecutive: options.consecutive ?? game.allow_consecutive, reward_role_id: Object.hasOwn(options, 'rewardRoleId') ? options.rewardRoleId : game.reward_role_id, punishment_role_id: Object.hasOwn(options, 'punishmentRoleId') ? options.punishmentRoleId : game.punishment_role_id })}\nOmitted settings stay unchanged.`;
 
     const group = { used: false };
     const data = { action: 'confirm', managementAction: action, channelId: channel.id, options, expected: snapshot(game), group };
-    return i.editReply(payload(`${description}\nConfirm within two minutes or cancel.`, [row(
-        button(i, action === 'setup' ? 'Start counting' : 'Confirm change', data, action === 'reset' || action === 'retire' ? ButtonStyle.Danger : ButtonStyle.Primary),
+    return i.editReply(payload(`${description}${options.roleWarning ? `\n⚠️ ${options.roleWarning}` : ''}\nConfirm within two minutes or cancel.`, [row(
+        button(i, action === 'setup' ? 'Start counting' : 'Confirm change', data, action === 'reset' || action === 'retire' || Boolean(options.punishmentRoleId) ? ButtonStyle.Danger : ButtonStyle.Primary),
         button(i, 'Cancel', { action: 'cancel', group }),
     )]));
 }
@@ -100,6 +115,12 @@ async function validate(guild, channel, roleId) {
         if (!error.code) throw userError(error.message);
         throw error;
     }
+}
+async function roleWarning(guild, roleId) {
+    await guild.members.fetchMe({ force: true });
+    const role = await guild.roles.fetch(roleId);
+    const problem = removalProblem(role, guild);
+    return problem ? `Soulbot cannot remove <@&${roleId}> because ${problem}. A counting punishment cannot strip this role or its access.` : null;
 }
 async function manage(i, action, params, context) {
     if (!manager(context)) throw userError('You need Manage Server to manage games. Use /counting help to find a team you can play in.');
@@ -124,7 +145,7 @@ async function manage(i, action, params, context) {
         if (game) return i.editReply(payload(`**<#${channel.id}> already has a ${copy.stateLabel(game.state).toLowerCase()} game.**\nTo add eligible members, run /counting role-add role:… here. Use ${copy.example('configure', channel.id)} to edit rules${game.state !== 'active' ? `, or ${copy.example('resume', channel.id)} to continue` : ''}. Setup never replaces existing progress.`, [nav(i, channel.id)]));
         if (!options.roleId || !context.roles.has(options.roleId)) throw userError('Choose the first existing allowed role. Create it and assign teammates in Discord, then run /counting setup role:… here.');
         await validate(i.guild, channel, options.roleId);
-        return preview(i, action, channel, null, { roleId: options.roleId }, options.roleId);
+        return preview(i, action, channel, null, { roleId: options.roleId, roleWarning: await roleWarning(i.guild, options.roleId) }, options.roleId);
     }
     if (!game) throw userError('No game here. Open this channel and use /counting setup role:…; /counting help has preparation steps.');
     if (action === 'role-add' || action === 'role-remove') {
@@ -138,15 +159,16 @@ async function manage(i, action, params, context) {
             if (!ids.includes(options.roleId)) return i.editReply(payload(`That role is not allowed in <#${channel.id}>. No changes. See /counting settings.`, [nav(i, channel.id)]));
             if (ids.filter(id => context.roles.has(id)).length <= 1) throw userError('Keep at least one role. Use /counting role-add for a replacement before removing the last role.');
         }
-        return preview(i, action, channel, game, { roleId: options.roleId });
+        return preview(i, action, channel, game, { roleId: options.roleId, roleWarning: action === 'role-add' ? await roleWarning(i.guild, options.roleId) : null });
     }
     if (action === 'configure') {
-        const changes = options.policy || options.consecutive != null;
+        const changes = options.policy || options.consecutive != null || ['rewardRoleId', 'punishmentRoleId'].some(key => Object.hasOwn(options, key));
         if (!changes) return read(i, 'configure', { channelId }, context);
         await validate(i.guild, channel, rolesOf(game).filter(id => context.roles.has(id))[0]);
+        await validateEffects(i.guild, options);
         return preview(i, action, channel, game, options);
     }
-    if (['reset', 'retire'].includes(action)) return preview(i, action, channel, game, {});
+    if (['reset', 'retire', 'retry-effects', 'cancel-effects'].includes(action)) return preview(i, action, channel, game, {});
     if (action === 'resume') await validate(i.guild, channel, rolesOf(game).filter(id => context.roles.has(id))[0]);
     await service.serial(`${i.guildId}:${channel.id}`, () => service.dao.manage(i.guildId, channel.id, i.user.id, action, action === 'pause' ? {} : { expected: snapshot(game) }));
     const current = await service.dao.get(i.guildId, channel.id);
@@ -158,6 +180,12 @@ async function confirm(i, data, context) {
     const channel = target(context, i.guildId, data.channelId);
     if (data.managementAction === 'role-remove' && rolesOf(data.expected).filter(id => context.roles.has(id)).length <= 1) throw userError('Keep at least one existing allowed role. Add a replacement before removing this one.');
     if (['setup', 'configure', 'resume', 'role-add'].includes(data.managementAction)) await validate(i.guild, channel, data.options.roleId || rolesOf(data.expected).filter(id => context.roles.has(id))[0]);
+    await validateEffects(i.guild, data.options);
+    if (['setup', 'role-add'].includes(data.managementAction)) {
+        const warning = await roleWarning(i.guild, data.options.roleId);
+        if (warning && warning !== data.options.roleWarning) return preview(i, data.managementAction, channel,
+            await service.dao.get(i.guildId, channel.id), { ...data.options, roleWarning: warning }, data.options.roleId);
+    }
     try {
         await service.serial(`${i.guildId}:${channel.id}`, () => service.dao.manage(i.guildId, channel.id, i.user.id, data.managementAction, {
             ...data.options, ...(data.managementAction === 'setup' ? { roleId: data.options.roleId, policy: 'reject', consecutive: false } : {}), expected: data.expected,
@@ -171,9 +199,12 @@ async function confirm(i, data, context) {
         return i.followUp({ content: 'Progress or rules changed since your preview. Review it and confirm again. For a busy game, pause it first, then rerun the change.', ephemeral: true, allowedMentions: { parse: [] } });
     }
     const game = await service.dao.get(i.guildId, channel.id);
+    service.getRoleEffects?.()?.kick();
     service.getNotices()?.remember(game);
     const controls = [nav(i, channel.id)];
     if (game.state !== 'retired') controls.push(row(button(i, 'Post channel guide', { action: 'guide', channelId: channel.id })));
+    if (['retry-effects', 'cancel-effects'].includes(data.managementAction)) return i.editReply(payload(
+        `**Failed role actions ${data.managementAction === 'retry-effects' ? 'queued for retry' : 'cancelled'} in <#${channel.id}>.**\nAlready completed role changes are not undone. Next: /counting status to check pending actions and retained-role exceptions.`, controls));
     const text = data.managementAction === 'setup'
         ? `**<#${channel.id}> is ready as a channel team.**\nAllowed roles (any one): ${copy.roleLabel(game, context.roles)}\n${game.current_count === 0 ? 'One teammate posts **1**, a different teammate posts **2**.' : `Counting already started. Last: **${game.current_count}**; check /counting current for the next number.`}\n${copy.rules(game)} Change rules later with /counting configure.\nMembers need any one allowed role and send access. Add more here with /counting role-add role:… (maximum 10); setup did not assign roles or change permissions.\nNext: check /counting status and member access, then Post channel guide.`
         : `**<#${channel.id}> updated: ${copy.stateLabel(game.state)}.**\n${data.managementAction === 'retire' ? `History preserved; normal chat is allowed. Next: ${copy.example('resume', channel.id)} to reactivate.` : `${copy.rules(game)}\nAllowed roles (any one): ${copy.roleLabel(game, context.roles)}. Role changes preserve all channel history.\nLast: ${game.current_count} · Next: ${copy.next(game)} · Best: ${game.record}.\nNext: ${copy.example(game.state === 'active' ? 'current' : 'resume', channel.id)} ${game.state === 'active' ? 'before posting' : 'when ready; role edits do not resume a paused/suspended game'}.`}`;
@@ -211,6 +242,12 @@ async function execute(i) {
             if (i.options.data?.[0]?.options?.some(o => ['role', 'history'].includes(o.name))) throw userError('Channels are teams now. Use /counting role-add or role-remove for eligibility; /counting configure changes rules only. Channel history is preserved.');
             options.policy = i.options.getString('mistakes');
             options.consecutive = i.options.getBoolean('consecutive');
+            for (const key of ['reward', 'punishment']) {
+                const role = i.options.getRole(`${key}-role`);
+                const clear = i.options.getBoolean(`clear-${key}`);
+                if (role && clear) throw userError(`Choose ${key}-role or clear-${key}, not both.`);
+                if (role || clear) options[`${key}RoleId`] = clear ? null : role.id;
+            }
         }
         return await dispatch(i, action, {
             channelId: ['setup', 'role-add', 'role-remove'].includes(action) ? i.channelId || i.channel?.id : i.options.getChannel('channel')?.id,
