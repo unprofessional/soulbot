@@ -396,4 +396,4 @@ Post-production option: flexible input is deferred, not scheduled or required. K
 - Contributor rankings distinguish lifetime and run totals, survive ordinary resets, and honor history reassignment and channel privacy.
 
 
-Approved exception: [counting role rewards and punishments](counting-role-ladder.md) adds optional per-channel additive rewards and role-wipe punishments. This supersedes the original no-role-mutation boundary only for that mechanic; milestone/gang-warfare effects remain deferred.
+Approved exception: [counting role rewards and punishments](counting-role-ladder.md) adds optional per-channel role-wipe rewards and punishments. This supersedes the original no-role-mutation boundary only for that mechanic; milestone/gang-warfare effects remain deferred.

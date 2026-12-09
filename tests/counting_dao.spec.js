@@ -121,7 +121,7 @@ describe('optional role actions', () => {
         expect((await dao.submit('g', 'c', { ...attempt, content }, async () => ({ ...(await membership()), eligible }))).outcome).toBe(outcome);
         const insert = client.query.mock.calls.find(([sql]) => sql.includes('INSERT INTO counting_role_action'));
         expect(insert[1].slice(3, 8)).toEqual(['b', outcome === 'accepted' ? 'reward' : 'punishment', outcome === 'accepted' ? 'reward' : 'punishment', 'm', outcome]);
-        expect(insert[1][8]).toEqual(outcome === 'accepted' ? [] : ['team', 'mod']);
+        expect(insert[1][8]).toEqual(['team', 'mod']);
         expect(client.query.mock.calls.at(-1)[0]).toBe('COMMIT');
     });
     test.each(['paused', 'suspended', 'retired'])('%s creates no role action', async state => {
