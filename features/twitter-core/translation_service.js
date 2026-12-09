@@ -7,7 +7,7 @@ const {
 const { normalizeTranslation } = require('./fxvx_normalize.js');
 const { usesChatGpt, usesModelService } = require('../openai/routing');
 const { generateText: generateChatGptText, getModel } = require('../openai/inference');
-const { generateText: generateModelServiceText } = require('../model_service/inference');
+const { generateText: generateModelServiceText, modelForTask: modelServiceModelForTask } = require('../model_service/inference');
 
 const ENGLISH_LANGUAGE_RE = /^en(?:[-_]|$)/i;
 const NON_TRANSLATABLE_LANGUAGE_RE = /^(?:zxx|und)(?:[-_]|$)/i;
@@ -16,6 +16,7 @@ const NON_LATIN_SCRIPT_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakan
 const LATIN_EXTENDED_LETTER_RE = /[À-ÖØ-öø-ſ]/;
 const WORD_RE = /\p{L}+/gu;
 const MISSING_API_FALLBACK_PROVIDER = 'ollama-missing-api';
+const MODEL_SERVICE_FALLBACK_PROVIDER = 'model-service-missing-api';
 const CHATGPT_FALLBACK_PROVIDER = 'chatgpt-missing-api';
 const languageDisplayNames = typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function'
     ? new Intl.DisplayNames(['en'], { type: 'language' })
@@ -385,6 +386,7 @@ async function translateText({
         }
         log?.('[translation] translation complete', {
             sourceLanguage, targetLanguage, provider: 'model-service',
+            model: modelServiceModelForTask('translation'),
             charsIn: text.length, charsOut: translatedText.length,
         });
         return translatedText;
@@ -439,7 +441,7 @@ async function translateText({
 function getApiTranslation(metadata) {
     const translation = normalizeTranslation(metadata?.translation, metadata?.lang);
     if (!translation?.text) return null;
-    if (['ollama', MISSING_API_FALLBACK_PROVIDER, CHATGPT_FALLBACK_PROVIDER].includes(translation.provider)) return null;
+    if (['ollama', MISSING_API_FALLBACK_PROVIDER, MODEL_SERVICE_FALLBACK_PROVIDER, CHATGPT_FALLBACK_PROVIDER].includes(translation.provider)) return null;
     return translation;
 }
 
@@ -448,7 +450,7 @@ function getDisplayTranslation(metadata) {
     if (apiTranslation) return apiTranslation;
 
     const generatedTranslation = normalizeTranslation(metadata?.translation, metadata?.lang);
-    if ([MISSING_API_FALLBACK_PROVIDER, CHATGPT_FALLBACK_PROVIDER].includes(generatedTranslation?.provider)) {
+    if ([MISSING_API_FALLBACK_PROVIDER, MODEL_SERVICE_FALLBACK_PROVIDER, CHATGPT_FALLBACK_PROVIDER].includes(generatedTranslation?.provider)) {
         return generatedTranslation;
     }
 
@@ -491,7 +493,7 @@ async function improveEnglishText({ text, log = console.log }) {
 async function enrichMetadataWithTranslation(metadata, log = console.log) {
     // Reuse previous generated translations without spending another inference call.
     const existing = getDisplayTranslation(metadata);
-    if (existing && [MISSING_API_FALLBACK_PROVIDER, CHATGPT_FALLBACK_PROVIDER].includes(existing.provider)) {
+    if (existing && [MISSING_API_FALLBACK_PROVIDER, MODEL_SERVICE_FALLBACK_PROVIDER, CHATGPT_FALLBACK_PROVIDER].includes(existing.provider)) {
         metadata.translatedText = existing.text;
         return metadata;
     }
@@ -517,8 +519,12 @@ async function enrichMetadataWithTranslation(metadata, log = console.log) {
             }
 
             metadata.translation = {
-                provider: usesChatGpt('translation') ? CHATGPT_FALLBACK_PROVIDER : MISSING_API_FALLBACK_PROVIDER,
-                model: usesChatGpt('translation') ? getModel('translation') : ollamaTranslationModel,
+                provider: usesChatGpt('translation') ? CHATGPT_FALLBACK_PROVIDER
+                    : usesModelService('translation') ? MODEL_SERVICE_FALLBACK_PROVIDER
+                        : MISSING_API_FALLBACK_PROVIDER,
+                model: usesChatGpt('translation') ? getModel('translation')
+                    : usesModelService('translation') ? modelServiceModelForTask('translation')
+                        : ollamaTranslationModel,
                 sourceLanguage: metadata.lang,
                 destinationLanguage: 'en',
                 text: translatedText,

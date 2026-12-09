@@ -32,6 +32,7 @@ function buildInteraction() {
 
 describe('/summary', () => {
     const originalGeneralLlmInferenceEnabled = process.env.GENERAL_LLM_INFERENCE_ENABLED;
+    const originalModelServiceEnabled = process.env.MODEL_SERVICE_ENABLED;
 
     beforeEach(() => {
         jest.clearAllMocks();
@@ -50,10 +51,16 @@ describe('/summary', () => {
         } else {
             process.env.GENERAL_LLM_INFERENCE_ENABLED = originalGeneralLlmInferenceEnabled;
         }
+        if (originalModelServiceEnabled === undefined) {
+            delete process.env.MODEL_SERVICE_ENABLED;
+        } else {
+            process.env.MODEL_SERVICE_ENABLED = originalModelServiceEnabled;
+        }
     });
 
     test('replies without loading context when general LLM inference is disabled', async () => {
         delete process.env.GENERAL_LLM_INFERENCE_ENABLED;
+        process.env.MODEL_SERVICE_ENABLED = 'false';
         const interaction = buildInteraction();
 
         await command.execute(interaction);

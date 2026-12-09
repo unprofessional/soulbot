@@ -12,9 +12,13 @@ function buildMessages(prompt, instructions) {
     return messages;
 }
 
+function modelForTask(task) {
+    return process.env[`MODEL_SERVICE_${String(task || '').toUpperCase()}_MODEL`] || MODEL_SERVICE_MODEL;
+}
+
 async function generateText(prompt, task, { instructions, temperature = 0, maxTokens } = {}) {
     const requestBody = {
-        model: process.env[`MODEL_SERVICE_${String(task || '').toUpperCase()}_MODEL`] || MODEL_SERVICE_MODEL,
+        model: modelForTask(task),
         messages: buildMessages(prompt, instructions),
         temperature,
         stream: false,
@@ -45,4 +49,4 @@ async function generateText(prompt, task, { instructions, temperature = 0, maxTo
     return content;
 }
 
-module.exports = { generateText, MODEL_SERVICE_URL, MODEL_SERVICE_MODEL };
+module.exports = { generateText, modelForTask, MODEL_SERVICE_URL, MODEL_SERVICE_MODEL };

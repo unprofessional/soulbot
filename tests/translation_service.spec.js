@@ -23,6 +23,7 @@ function loadServiceWithEnv(env = {}) {
 
 describe('translation_service', () => {
     const originalModelServiceEnabled = process.env.MODEL_SERVICE_ENABLED;
+    const originalModelServiceTranslationModel = process.env.MODEL_SERVICE_TRANSLATION_MODEL;
 
     afterEach(() => {
         delete global.fetch;
@@ -31,6 +32,11 @@ describe('translation_service', () => {
             delete process.env.MODEL_SERVICE_ENABLED;
         } else {
             process.env.MODEL_SERVICE_ENABLED = originalModelServiceEnabled;
+        }
+        if (originalModelServiceTranslationModel === undefined) {
+            delete process.env.MODEL_SERVICE_TRANSLATION_MODEL;
+        } else {
+            process.env.MODEL_SERVICE_TRANSLATION_MODEL = originalModelServiceTranslationModel;
         }
     });
 
@@ -453,5 +459,68 @@ describe('translation_service', () => {
         }));
         expect(buildDisplayText(metadata)).toContain('[Translated from Spanish]');
         expect(buildDisplayText(metadata)).toContain('A French court ruled');
+    });
+
+    test('model-service fallback records model-service provenance and the configured task model', async () => {
+        process.env.MODEL_SERVICE_ENABLED = 'true';
+        const { enrichMetadataWithTranslation, buildDisplayText } = loadServiceWithEnv({
+            MODEL_SERVICE_TRANSLATION_MODEL: 'qwen-translate',
+        });
+        // Per-task model overrides are resolved at call time.
+        process.env.MODEL_SERVICE_TRANSLATION_MODEL = 'qwen-translate';
+        global.fetch = jest.fn().mockResolvedValue({
+            ok: true,
+            json: async () => ({
+                choices: [{ message: { content: 'A local live show in China introduced seismic isolation devices.' } }],
+            }),
+        });
+
+        const metadata = {
+            tweetID: '2054042128062525820',
+            lang: 'ja',
+            text: '中国の地方のライブ、会場のノリが悪いから免震装置を導入されたのまだ面白い',
+            translation: null,
+        };
+
+        await enrichMetadataWithTranslation(metadata, jest.fn());
+
+        expect(global.fetch).toHaveBeenCalledTimes(1);
+        const [url, options] = global.fetch.mock.calls[0];
+        expect(url).toContain('/chat/completions');
+        const body = JSON.parse(options.body);
+        expect(body.model).toBe('qwen-translate');
+        expect(body.chat_template_kwargs).toEqual({ enable_thinking: false });
+        expect(metadata.translation).toEqual(expect.objectContaining({
+            provider: 'model-service-missing-api',
+            model: 'qwen-translate',
+            sourceLanguage: 'ja',
+            destinationLanguage: 'en',
+        }));
+        expect(buildDisplayText(metadata)).toContain('[Translated from Japanese]');
+        expect(buildDisplayText(metadata)).toContain('A local live show in China introduced seismic isolation devices.');
+    });
+
+    test('an existing model-service translation is reused without another inference call', async () => {
+        process.env.MODEL_SERVICE_ENABLED = 'true';
+        const { enrichMetadataWithTranslation } = loadServiceWithEnv();
+        global.fetch = jest.fn();
+
+        const metadata = {
+            tweetID: '1',
+            lang: 'ja',
+            text: '中国の地方のライブ',
+            translation: {
+                provider: 'model-service-missing-api',
+                model: 'qwen4',
+                sourceLanguage: 'ja',
+                destinationLanguage: 'en',
+                text: 'A local live show in China.',
+            },
+        };
+
+        await enrichMetadataWithTranslation(metadata, jest.fn());
+
+        expect(global.fetch).not.toHaveBeenCalled();
+        expect(metadata.translatedText).toBe('A local live show in China.');
     });
 });
