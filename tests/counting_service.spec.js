@@ -3,6 +3,7 @@ const { Events } = require('discord.js');
 jest.mock('../store/db/pool.js', () => ({ pool: { query: jest.fn(async () => ({ rows: [] })) } }));
 jest.mock('../app/lifecycle.js', () => ({ shouldAcceptWork: jest.fn(() => true), registerDrainHandler: jest.fn() }));
 jest.mock('../store/dao/counting.dao.js', () => ({ CountingDAO: jest.fn(() => ({ get: jest.fn(), hasMessageEvent: jest.fn(async () => false), list: jest.fn(async () => []), submit: jest.fn(), suspendMissing: jest.fn(async () => {}) })) }));
+jest.mock('../features/counting/role_effects.js', () => ({ RoleEffects: jest.fn(() => ({ start: jest.fn(), kick: jest.fn(), stop: jest.fn() })) }));
 const service = require('../features/counting/service.js');
 const { shouldAcceptWork } = require('../app/lifecycle.js');
 let client;
@@ -114,7 +115,7 @@ test('any allowed role qualifies once; two matching roles do not bypass turn alt
     service.dao.get.mockResolvedValue(current);
     let memberRoles = new Map([['mod', {}]]); const outcomes = [];
     service.dao.submit.mockImplementation(async (_g, _c, attempt, eligible) => {
-        const result = evaluate(current, { ...attempt, eligible: await eligible(current) });
+        const result = evaluate(current, { ...attempt, eligible: (await eligible(current)).eligible });
         outcomes.push(result.outcome);
         if (result.outcome === 'accepted') { current.current_count = result.number; current.last_author_id = attempt.authorId; }
         return { ...result, game: { ...current } };

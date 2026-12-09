@@ -10,7 +10,9 @@ const { diagnostics, liveAllowedRoles } = require('./permissions.js');
 const { rejection } = require('./presentation.js');
 const { OfflineFeedback, isNumberAttempt } = require('./offline_feedback.js');
 const { CountingNotices, bounded } = require('./notices.js');
+const { RoleEffects } = require('./role_effects.js');
 const dao = new CountingDAO();
+let roleEffects;
 let ready = false;
 let onlineSince = Infinity;
 const pending = new Set();
@@ -71,17 +73,18 @@ async function processMessage(message) {
             validIds = [...roles.keys()];
             if (!roles.size) throw Object.assign(new Error('No allowed roles remain'), { missingRoles: missing });
             const member = await message.guild.members.fetch({ user: message.author.id, force: true });
-            return validIds.some(id => member.roles.cache.has(id));
+            return { eligible: validIds.some(id => member.roles.cache.has(id)), roleIds: [...member.roles.cache.keys()] };
         });
         for (const id of missing) await dao.suspendMissing(message.guildId, 'role_id', id).catch(error => console.error('[counting] Deleted-role cleanup failed:', error.message));
         if (result && validIds) result.game = { ...result.game, role_ids: validIds };
         if (!result || result.outcome === 'ignored') return false;
         if (result.outcome === 'duplicate') return true;
+        if (result.roleAction) roleEffects?.kick();
         notices?.recovered(message.guildId, message.channelId);
         try {
             if (result.outcome === 'accepted') await message.react('✅');
             else {
-                await message.reply({ content: rejection(result), allowedMentions: { parse: [], repliedUser: false } });
+                await message.reply({ content: rejection(result) + (result.roleAction ? `\nPunishment queued: remove all removable roles, then add <@&${result.game.punishment_role_id}>.` : ''), allowedMentions: { parse: [], repliedUser: false } });
                 if (['format', 'ineligible', 'alternation', 'wrong', 'reset'].includes(result.outcome)) {
                     if (message.channel.permissionsFor(message.guild.members.me)?.has(P.ManageMessages)) await message.delete();
                 }
@@ -120,17 +123,18 @@ async function initializeCounting(client) {
     if (ready && typeof dao.list === 'function') {
         try { await bounded(notices.load()); } catch (error) { console.error('[counting] Notice configuration unavailable:', error.message); }
     }
+    roleEffects = new RoleEffects({ db: pool, client, accepting: shouldAcceptWork });
     let hasReady = false;
     client.once(Events.ClientReady, () => {
         hasReady = true; onlineSince = Date.now();
-        if (ready) void notices.recover();
+        if (ready) { void notices.recover(); roleEffects.start(); }
     });
     const suspend = (guildId, field, id) => {
         if (ready && shouldAcceptWork()) track(dao.suspendMissing(guildId, field, id)).catch(error => console.error('[counting] Suspension failed', error));
     };
     client.on(Events.ShardDisconnect, (_event, id) => { notices.disconnect(id); });
     const reconnect = id => {
-        if (hasReady && ready) void notices.recover(id);
+        if (hasReady && ready) { void notices.recover(id); roleEffects.kick(); }
     };
     client.on(Events.ShardReconnecting, id => notices.disconnect(id));
     client.on(Events.ShardResume, id => reconnect(id));
@@ -138,8 +142,9 @@ async function initializeCounting(client) {
     client.on(Events.GuildRoleDelete, role => suspend(role.guild.id, 'role_id', role.id));
     client.on(Events.ChannelDelete, channel => { if (channel.guildId) suspend(channel.guildId, 'channel_id', channel.id); });
     registerDrainHandler('finish counting work and notify channels', async reason => {
+        await roleEffects.stop();
         await Promise.allSettled([...pending]);
         await bounded(notices.down(reason), 6000).catch(error => console.error('[counting] Shutdown notice budget exhausted:', error.message));
     });
 }
-module.exports = { dao, diagnostics, validateTarget, handleMessage, initializeCounting, isAvailable: () => ready, track, serial, getNotices, connected };
+module.exports = { dao, diagnostics, validateTarget, handleMessage, initializeCounting, isAvailable: () => ready, track, serial, getNotices, connected, getRoleEffects: () => roleEffects };
