@@ -105,7 +105,7 @@ function preview(i, action, channel, game, options, roleId) {
     const group = { used: false };
     const data = { action: 'confirm', managementAction: action, channelId: channel.id, options, expected: snapshot(game), group };
     return i.editReply(payload(`${description}${options.roleWarning ? `\n⚠️ ${options.roleWarning}` : ''}\nConfirm within two minutes or cancel.`, [row(
-        button(i, action === 'setup' ? 'Start counting' : 'Confirm change', data, action === 'reset' || action === 'retire' || Boolean(options.punishmentRoleId) ? ButtonStyle.Danger : ButtonStyle.Primary),
+        button(i, action === 'setup' ? 'Start counting' : 'Confirm change', data, action === 'reset' || action === 'retire' || Boolean(options.punishmentRoleId || options.rewardRoleId) ? ButtonStyle.Danger : ButtonStyle.Primary),
         button(i, 'Cancel', { action: 'cancel', group }),
     )]));
 }
@@ -120,7 +120,7 @@ async function roleWarning(guild, roleId) {
     await guild.members.fetchMe({ force: true });
     const role = await guild.roles.fetch(roleId);
     const problem = removalProblem(role, guild);
-    return problem ? `Soulbot cannot remove <@&${roleId}> because ${problem}. A counting punishment cannot strip this role or its access.` : null;
+    return problem ? `Soulbot cannot remove <@&${roleId}> because ${problem}. Counting rewards and punishments cannot strip this role or its access.` : null;
 }
 async function manage(i, action, params, context) {
     if (!manager(context)) throw userError('You need Manage Server to manage games. Use /counting help to find a team you can play in.');
