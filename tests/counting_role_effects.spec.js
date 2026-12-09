@@ -143,3 +143,31 @@ test('an old queued unplanned reward captures current roles even with an empty o
     expect(member.roles.add).toHaveBeenCalledWith('destination', expect.stringContaining('Counting reward'));
     expect(action.planned).toBe(true);
 });
+
+test.each([
+    ['reward', false], ['punishment', false], ['reward', true], ['punishment', true],
+])('%s keeps a destination-first role through persistent later refusal (already planned: %s)', async (kind, planned) => {
+    const { worker, action, member, db, roles } = fixture();
+    action.kind = kind; action.planned = planned;
+    action.role_ids = planned ? ['destination', 'team'] : [];
+    member.roles.cache = new Map(['destination', 'team'].map(id => [id, roles.get(id)]));
+    member.roles.remove.mockImplementation(async id => {
+        if (id === 'team') throw Object.assign(Error('hierarchy raced'), { status: 403 });
+        member.roles.cache.delete(id);
+    });
+    for (let attempt = 0; attempt < 5; attempt++) await expect(worker.apply(action, db)).rejects.toThrow('hierarchy raced');
+    expect(action.role_ids).toEqual(['team', 'destination']);
+    expect(member.roles.cache.has('destination')).toBe(true);
+    expect(member.roles.remove.mock.calls.map(c => c[0])).toEqual(Array(5).fill('team'));
+    expect(member.roles.add).not.toHaveBeenCalled();
+    const savedPlan = db.query.mock.calls.find(([sql]) => sql.includes('SET progress='));
+    expect(savedPlan[1][3]).toEqual(['team', 'destination']);
+    expect(savedPlan[1][4]).toBe(true);
+    expect(db.query.mock.invocationCallOrder[0]).toBeLessThan(member.roles.remove.mock.invocationCallOrder[0]);
+    member.roles.remove.mockImplementation(async id => { member.roles.cache.delete(id); });
+    member.roles.remove.mockClear();
+    await worker.apply(action, db);
+    expect(member.roles.remove.mock.calls.map(c => c[0])).toEqual(['team', 'destination']);
+    expect([...member.roles.cache.keys()]).toEqual(['destination']);
+    expect(member.roles.add).toHaveBeenCalledWith('destination', expect.stringContaining(`Counting ${kind}`));
+});

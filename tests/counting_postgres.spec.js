@@ -251,6 +251,40 @@ suite('counting PostgreSQL integration (disposable database)', () => {
         expect((await new CountingViewsDAO(pool).top(guild.id, 'reward-c')).entries[0].contributions).toBe('1');
     });
 
+    test.each(['reward', 'punishment'])('%s preserves destination-first membership through retry exhaustion and cancellation', async kind => {
+        const { RoleEffects } = require('../features/counting/role_effects.js');
+        const guild = { id: `destination-last-${kind}`, members: {}, roles: {} };
+        const roles = new Map(['destination', 'team'].map(id => [id, { id, guild, position: 1 }]));
+        const member = { user: { bot: false }, roles: { cache: new Map(roles) } };
+        member.roles.remove = jest.fn(async id => {
+            if (id === 'team') throw Object.assign(Error('injected hierarchy race'), { status: 403 });
+            member.roles.cache.delete(id);
+        });
+        member.roles.add = jest.fn();
+        guild.members = { me: { permissions: { has: () => true }, roles: { highest: { position: 10 } } },
+            fetchMe: jest.fn(), fetch: async () => member };
+        guild.roles = { cache: roles, fetch: async id => id ? roles.get(id) : roles };
+        const client = { isReady: () => true, guilds: { fetch: async () => guild } };
+        await dao.manage(guild.id, 'destination-c', 'admin', 'setup', { roleId: 'team' });
+        await dao.manage(guild.id, 'destination-c', 'admin', 'configure', { [`${kind}RoleId`]: 'destination' });
+        const messageId = `destination-last-${kind}`;
+        await dao.submit(guild.id, 'destination-c', { messageId, authorId: 'member', content: kind === 'reward' ? '1' : 'hello' },
+            async () => ({ eligible: true, roleIds: [...member.roles.cache.keys()] }));
+        const worker = new RoleEffects({ db: pool, client });
+        for (let i = 0; i < 5; i++) {
+            await pool.query('UPDATE counting_role_action SET next_attempt_at=NOW() WHERE trigger_message_id=$1', [messageId]);
+            await worker.drain();
+        }
+        const action = (await pool.query('SELECT * FROM counting_role_action WHERE trigger_message_id=$1', [messageId])).rows[0];
+        expect(action).toMatchObject({ state: 'failed', attempts: 5, planned: true, role_ids: ['team', 'destination'] });
+        expect(member.roles.remove.mock.calls.map(c => c[0])).toEqual(Array(5).fill('team'));
+        expect(member.roles.add).not.toHaveBeenCalled();
+        expect(member.roles.cache.has('destination')).toBe(true);
+        await dao.manage(guild.id, 'destination-c', 'admin', 'cancel-effects');
+        expect((await pool.query('SELECT state FROM counting_role_action WHERE id=$1', [action.id])).rows[0].state).toBe('cancelled');
+        expect(member.roles.cache.has('destination')).toBe(true);
+    });
+
     test('unresolved eligibility holds no channel, row, or cross-channel member lock', async () => {
         await dao.manage('lookup-g', 'lookup-c', 'admin', 'setup', { roleId: 'old' });
         await dao.manage('lookup-g', 'lookup-c', 'admin', 'configure', { rewardRoleId: 'reward' });
