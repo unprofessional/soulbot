@@ -1,6 +1,6 @@
 # Counting role rewards and punishments
 
-Status: planning only; implementation and live configuration are not authorized by this document. Adapted from Moldy and mads's counting-role-ladder brief, with mads's subsequent decisions incorporated. Repository references in the original survey must be checked against the current code before implementation.
+Status: implemented on `feature/counting-role-effects` after explicit approval; review, production backup/deployment, and live Discord verification pending. Live configuration remains a separate action. Adapted from Moldy and mads's counting-role-ladder brief, with mads's subsequent decisions incorporated. Repository references in the original survey must be checked against the current code before implementation.
 
 ## Product contract
 
@@ -23,7 +23,7 @@ A wrong number under reset policy still resets the team's run as usual AND punis
 
 Configuration previews must explain the full removal scope and Discord exceptions plainly. Validate the punishment destination and reward destination up front: same guild, not @everyone, not integration-managed, and manageable by the bot with Manage Roles and sufficient hierarchy. If a manager selects a role the bot cannot remove, immediately warn them in the private command response, name the role, and explain the specific reason (for example, managed role, missing Manage Roles, or role hierarchy). Refuse to save an unmanageable reward/punishment destination; do not defer this discovery until a member triggers the effect. Apply the same immediate warning when selecting an unremovable allowed role through setup or role-add, explaining that punishment cannot strip that role; eligibility selection itself need not be refused. Revalidate at execution. Existing unremovable member roles must be reported as retained exceptions in action status/audit; retryable failures remain pending and exhausted failures surface to managers.
 
-The requested order is remove roles, then add punishment role. Persist enough step/progress information to recover if removal succeeds but adding the punishment role fails. Re-fetch membership and roles before executing/retrying. Never use a wholesale roles replacement that can silently overwrite unrelated concurrent grants. Pending/replayed punishments must not repeatedly wipe newly granted roles: define and persist the removal set for the original action, and retry only unfinished steps. This also prevents a retry from removing a reward earned after the original punishment.
+The requested order is remove roles, then add punishment role. Ambiguous interrupted removal requests retain the role and report a manager-review exception rather than risk stripping a later grant. Discord API writes and PostgreSQL checkpoints cannot be one atomic operation. Persist enough step/progress information to recover if removal succeeds but adding the punishment role fails. Re-fetch membership and roles before executing/retrying. Never use a wholesale roles replacement that can silently overwrite unrelated concurrent grants. Pending/replayed punishments must not repeatedly wipe newly granted roles: capture current roles at first execution (including earlier queued rewards), then freeze and persist that removal set for the original action, and retry only unfinished steps. This also prevents a retry from removing a reward earned after the original punishment.
 
 ## Admin experience
 
@@ -73,6 +73,12 @@ Before production deployment, back up the production database and verify the bac
 
 With an explicitly designated test member, verify: correct count adds reward without removing roles; each mistake category triggers punishment; punishment removes all removable roles and adds destination; immutable exceptions are accurately reported; the member can regain reward afterward; standings/history remain intact; channel access follows manually managed permissions. Verify selecting an unremovable role immediately produces a private warning naming the role and reason, unmanageable effect destinations are refused, allowed-role selection warns about retained punishment access, and deleting an effect role disables only that effect.
 
+## Operational recovery
+
+`/counting retry-effects` previews and confirms retrying failed actions in the selected channel after permissions are fixed. `/counting cancel-effects` previews and confirms cancelling failed actions that cannot be completed (such as a deleted destination). Cancellation does not restore roles already removed. Pending actions keep their original intent even when a setting is cleared. Failed actions block later actions for the same member across channels until retried or cancelled; other members continue.
+
+Existing moderator sticky-role assignments are separate configuration and are not deleted by a counting punishment. Their existing rejoin restoration behavior remains; this feature removes current Discord roles, not permanent assignment records.
+
 ## Launch examples, not application defaults
 
 The original brief describes common-core rewarding noobs with squid, downtown punishing mistakes with noobs, and uptown having no effects. With the revised additive reward, a rewarded noob **keeps noobs** and may retain access to common-core. There is no automatic graduation or loss of common-core eligibility. A downtown punishment removes all removable roles, including squid and other unrelated roles, then adds noobs. These consequences supersede the original replace-both-directions ladder design.
@@ -82,3 +88,7 @@ Read actual games, role hierarchy, and downtown's current mistake policy before 
 ## Out of scope
 
 Source-role matching; automatic reward-role removal; threshold/milestone rewards; automatic squad/mod promotion; gang-warfare effects; channel permission management; guild-global settings; flexible-input support; automatic restoration of stripped roles. This is a narrow, explicit exception to the original plan's no-Discord-role-mutation launch boundary.
+
+## Implementation validation
+
+Implemented optional configure settings, selection warnings, additive rewards, all-user-mistake punishments, durable per-member action ordering, retry/cancel recovery, deletion handling, and help/settings/status/guide copy. Lint and whitespace checks passed. Full regression with PostgreSQL enabled: 570 passed, 1 unrelated opt-in test skipped; all eight PostgreSQL scenarios passed against an isolated PostgreSQL 16.6 container, including schema repeatability/rollback, legacy history preservation, outbox atomicity/deduplication, ordered retries, and checkpoint recovery/cancellation. Final UI/status edits also passed 40 focused command/worker tests. Production backup/deployment and live Discord smoke testing remain pending.

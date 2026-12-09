@@ -25,7 +25,7 @@ function interaction(action, management = false, opts = {}) {
     return { guildId: 'g', channelId: 'c', channel, user: { id: 'u' }, guild, memberPermissions: viewer.permissions,
         options: { data: [{ name: action, options: Object.entries(opts).map(([name, value]) => ({ name, value })) }],
             getSubcommand: () => action, getChannel: () => opts.channel || null,
-            getRole: () => opts.role ? { id: opts.role } : null, getString: name => opts[name] ?? null,
+            getRole: name => opts[name] ? { id: opts[name] } : null, getString: name => opts[name] ?? null,
             getBoolean: name => opts[name] ?? null, getInteger: name => opts[name] ?? null },
         reply: jest.fn(), followUp: jest.fn(), deferReply: jest.fn(), deferUpdate: jest.fn(), editReply: jest.fn(),
     };
@@ -47,7 +47,7 @@ test('setup has exactly one required role option; existing configure options and
     const json = command.data.toJSON();
     expect(json.default_member_permissions).toBeUndefined();
     expect(json.options.find(o => o.name === 'setup').options.map(o => [o.name, o.required])).toEqual([['role', true]]);
-    expect(json.options.find(o => o.name === 'configure').options.map(o => o.name)).toEqual(['channel', 'mistakes', 'consecutive']);
+    expect(json.options.find(o => o.name === 'configure').options.map(o => o.name)).toEqual(['channel', 'mistakes', 'consecutive', 'reward-role', 'punishment-role', 'clear-reward', 'clear-punishment']);
 });
 test('current, rules, and status answer different questions without mutations', async () => {
     const current = interaction('current'); await command.execute(current);
@@ -205,4 +205,48 @@ test('ten-role discovery stays within Discord embed budget and lists all roles i
     await command.execute(i);
     const content = i.editReply.mock.calls.at(-1)[0].embeds.map(e => e.description).join('');
     expect(content.length).toBeLessThanOrEqual(6000); expect(content).toContain('more; see Rules');
+});
+
+test('effect configuration previews additive rewards and whole-role punishment before saving', async () => {
+    const i = interaction('configure', true, { 'reward-role': 'new-role', 'punishment-role': 'r' });
+    const roles = await i.guild.roles.fetch();
+    for (const role of roles.values()) Object.assign(role, { guild: i.guild, position: 1 });
+    i.guild.members.me.permissions = { has: () => true };
+    i.guild.members.me.roles = { highest: { position: 10 } };
+    await command.execute(i);
+    expect(text(i)).toContain('keep existing roles'); expect(text(i)).toContain('removes ALL removable roles');
+    expect(service.dao.manage).not.toHaveBeenCalled();
+    await ui.handleComponent(click(i, control(i, 'Confirm change')));
+    expect(service.dao.manage).toHaveBeenCalledWith('g', 'c', 'u', 'configure', expect.objectContaining({ rewardRoleId: 'new-role', punishmentRoleId: 'r' }));
+});
+test('unmanageable effect roles warn with reason and are refused without saving', async () => {
+    const i = interaction('configure', true, { 'punishment-role': 'r' });
+    const role = await i.guild.roles.fetch('r'); Object.assign(role, { guild: i.guild, managed: true });
+    await command.execute(i);
+    expect(text(i)).toContain('cannot remove'); expect(text(i)).toContain('integration'); expect(text(i)).toContain('<@&r>');
+    expect(service.dao.manage).not.toHaveBeenCalled();
+});
+test('setup/role-add warn about unremovable eligibility roles without refusing selection', async () => {
+    service.dao.get.mockResolvedValue(undefined);
+    const i = interaction('setup', true, { role: 'r' });
+    const role = await i.guild.roles.fetch('r'); Object.assign(role, { guild: i.guild, position: 20 });
+    i.guild.members.me.permissions = { has: () => true }; i.guild.members.me.roles = { highest: { position: 10 } };
+    await command.execute(i);
+    expect(text(i)).toContain('cannot remove <@&r>'); expect(control(i, 'Start counting')).toBeTruthy();
+});
+test('explicit clearing and conflicting options are explained without accidental edits', async () => {
+    const clear = interaction('configure', true, { 'clear-punishment': true }); await command.execute(clear);
+    expect(text(clear)).toContain('Punishment: off');
+    await ui.handleComponent(click(clear, control(clear, 'Confirm change')));
+    expect(service.dao.manage).toHaveBeenCalledWith('g', 'c', 'u', 'configure', expect.objectContaining({ punishmentRoleId: null }));
+    service.dao.manage.mockClear();
+    const conflict = interaction('configure', true, { 'clear-reward': true, 'reward-role': 'r' }); await command.execute(conflict);
+    expect(text(conflict)).toContain('not both'); expect(service.dao.manage).not.toHaveBeenCalled();
+});
+test.each(['retry-effects', 'cancel-effects'])('%s requires management permission and explicit confirmation', async action => {
+    const denied = interaction(action); await command.execute(denied); expect(text(denied)).toContain('Manage Server');
+    const allowed = interaction(action, true); await command.execute(allowed); expect(control(allowed, 'Confirm change')).toBeTruthy();
+    expect(service.dao.manage).not.toHaveBeenCalled();
+    await ui.handleComponent(click(allowed, control(allowed, 'Confirm change')));
+    expect(service.dao.manage).toHaveBeenCalledWith('g', 'c', 'u', action, expect.anything());
 });

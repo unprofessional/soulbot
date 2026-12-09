@@ -82,3 +82,20 @@ Before release, have a manager and members who have not read this document test:
 7. Inspect narrow/mobile layouts. Identify and resolve misunderstandings before closing Phase 2.5's usability gate.
 
 Automated checks do not replace this live Discord gate.
+
+
+## Optional role rewards and punishments
+
+In each counting channel, managers can use `/counting configure reward-role:@Role punishment-role:@Role` and confirm the preview. Either option can be used alone. Rewards add the selected role without removing anything. Punishments remove **all removable roles**, including unrelated/moderation roles, then add the punishment role. There are no hard-coded channel or role IDs.
+
+Every user mistake triggers punishment when configured: wrong numbers, text/images/invalid format, counting twice against take-turn rules, lacking eligibility, and count-limit rejection. Bot/webhook posts, duplicate events, offline drops, inactive games, and processing failures do not trigger punishment. Reset policy may both reset the team run and punish the author. Accepted contribution credit is unaffected by role changes.
+
+Use `clear-reward:true` or `clear-punishment:true` to disable future actions; omitted options preserve settings. Soulbot warns immediately about unremovable role selections and refuses unmanageable effect destinations. Allowed-role setup/add can still proceed after a warning. @everyone, integration-managed roles, and roles Soulbot cannot manage are retained and reported. This feature does not edit channel overwrites or moderator sticky-role assignment records (which can restore roles on rejoin).
+
+Role actions commit atomically with counting events, then run in a leader-owned background worker after Discord readiness. No role write holds the counting queue. Actions for the same member execute in committed order across channels. Failed actions retry up to five times with backoff; later actions for that member wait. `/counting status` shows backlog/failures/retained-role exceptions. Fix permissions and use `/counting retry-effects`, or `/counting cancel-effects` to cancel failed actions that cannot be completed. Both require Manage Server and confirmation. Clearing settings never rewrites committed action destinations; cancellation never restores roles already removed.
+
+At first execution, punishment captures current roles (including earlier queued rewards), freezes its removal set, and checkpoints each removal, so retries do not wipe newly granted roles. If interrupted between a Discord request and its checkpoint, a still-present role is retained and flagged for manual review rather than removed again. Counts are never undone by role API failures. New nullable settings default to off; the outbox and schema changes are repeatable at boot. Take and verify a database backup before production rollout.
+
+### Discord smoke test
+
+Use a designated test member holding disposable counting and unrelated roles below Soulbot's highest role. Configure an additive reward and verify a correct number receives ✅ and the reward while keeping existing roles. Configure punishment, then separately test wrong numbers, text/attachments, consecutive turns when forbidden, and an ineligible member who can send: each should remove all removable roles and add punishment. Reassign test roles as needed between cases. Check immutable roles are retained with an accurate status exception. Confirm counts follow the existing mistake policy and contributor history survives. Verify disabled effects, configuration warnings, permission-loss retry/cancellation, and recovery after restart. Do not perform destructive smoke tests on ordinary members.

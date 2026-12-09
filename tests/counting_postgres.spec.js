@@ -10,7 +10,7 @@ suite('counting PostgreSQL integration (disposable database)', () => {
     beforeAll(async () => {
         pool = new Pool({ connectionString: process.env.COUNTING_TEST_DATABASE_URL });
         dao = new CountingDAO(pool);
-        await pool.query('DROP TABLE IF EXISTS counting_allowed_role, counting_event, counting_game CASCADE');
+        await pool.query('DROP TABLE IF EXISTS counting_role_action, counting_allowed_role, counting_event, counting_game CASCADE');
         const schema = fs.readFileSync(require.resolve('../store/db/tables/counting.sql'), 'utf8');
         await pool.query(schema);
         await pool.query(schema); // migration is repeatable
@@ -133,6 +133,92 @@ suite('counting PostgreSQL integration (disposable database)', () => {
         const removals = await Promise.allSettled(['a', 'b'].map(roleId => dao.manage('race-g', 'race-c', 'admin', 'role-remove', { roleId })));
         expect(removals.filter(r => r.status === 'fulfilled')).toHaveLength(1);
         expect((await dao.get('race-g', 'race-c')).role_ids).toHaveLength(1);
+    });
+
+
+    test('role action outbox is atomic, replay-safe, ordered, recoverable and independent of standings', async () => {
+        const { RoleEffects } = require('../features/counting/role_effects.js');
+        await dao.manage('effects-g', 'effects-c', 'admin', 'setup', { roleId: 'team', consecutive: true });
+        await dao.manage('effects-g', 'effects-c', 'admin', 'configure', { rewardRoleId: 'reward', punishmentRoleId: 'punishment' });
+        const submit = (id, content, channel = 'effects-c') => dao.submit('effects-g', channel,
+            { messageId: id, authorId: 'member', content }, async () => ({ eligible: true, roleIds: ['effects-g', 'team', 'mod'] }));
+        const results = await Promise.all(Array.from({ length: 8 }, () => submit('effect-one', '1')));
+        expect(results.filter(r => r.outcome === 'accepted')).toHaveLength(1);
+        expect((await pool.query("SELECT * FROM counting_role_action WHERE guild_id='effects-g'")).rows).toHaveLength(1);
+        const before = await dao.get('effects-g', 'effects-c');
+        await pool.query(`CREATE FUNCTION reject_counting_test_action() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'injected outbox failure'; END $$`);
+        await pool.query(`CREATE TRIGGER reject_counting_test_action BEFORE INSERT ON counting_role_action
+            FOR EACH ROW EXECUTE FUNCTION reject_counting_test_action()`);
+        try { await expect(submit('effect-rollback', '2')).rejects.toThrow('injected outbox failure'); }
+        finally {
+            await pool.query('DROP TRIGGER reject_counting_test_action ON counting_role_action');
+            await pool.query('DROP FUNCTION reject_counting_test_action()');
+        }
+        expect(await dao.get('effects-g', 'effects-c')).toEqual(before);
+        expect(await dao.hasMessageEvent('effects-g', 'effects-c', 'effect-rollback')).toBe(false);
+        await dao.manage('effects-g', 'effects-other', 'admin', 'setup', { roleId: 'team' });
+        await dao.manage('effects-g', 'effects-other', 'admin', 'configure', { punishmentRoleId: 'punishment' });
+        await submit('effect-two', 'hello', 'effects-other');
+        const actions = (await pool.query("SELECT * FROM counting_role_action WHERE guild_id='effects-g' ORDER BY id")).rows;
+        expect(actions.map(a => a.kind)).toEqual(['reward', 'punishment']);
+        expect(actions[1].role_ids).toEqual(['team', 'mod']);
+        const worker = new RoleEffects({ db: pool, client: { isReady: () => true } });
+        worker.apply = jest.fn(async action => { if (action.id === actions[0].id) throw Error('lost hierarchy'); });
+        for (let i = 0; i < 5; i++) {
+            await pool.query("UPDATE counting_role_action SET next_attempt_at=NOW() WHERE guild_id='effects-g'");
+            await worker.drain();
+        }
+        expect((await pool.query('SELECT state,attempts FROM counting_role_action WHERE id=$1', [actions[0].id])).rows[0]).toEqual({ state: 'failed', attempts: 5 });
+        expect(worker.apply).toHaveBeenCalledTimes(5); // second channel/member action blocked
+        expect(await worker.status(before.id)).toContain('1 failed');
+        await dao.manage('effects-g', 'effects-c', 'admin', 'retry-effects');
+        worker.apply.mockResolvedValue(undefined);
+        await worker.drain(); await worker.drain();
+        expect((await pool.query("SELECT state FROM counting_role_action WHERE guild_id='effects-g' ORDER BY id")).rows.map(a => a.state)).toEqual(['done', 'done']);
+        expect((await pool.query("SELECT kind FROM counting_event WHERE kind IN ('reward','punishment') AND game_id IN (SELECT id FROM counting_game WHERE guild_id='effects-g') ORDER BY id")).rows.map(a => a.kind)).toEqual(['reward', 'punishment']);
+        expect((await dao.get('effects-g', 'effects-c')).current_count).toBe(1);
+        expect((await new CountingViewsDAO(pool).top('effects-g', 'effects-c')).entries[0].contributions).toBe('1');
+        await dao.suspendMissing('effects-g', 'role_id', 'reward');
+        expect(await dao.get('effects-g', 'effects-c')).toMatchObject({ state: 'active', reward_role_id: null, punishment_role_id: 'punishment' });
+        await dao.manage('effects-g', 'effects-c', 'admin', 'configure', { punishmentRoleId: null });
+        expect((await dao.get('effects-g', 'effects-c')).punishment_role_id).toBeNull();
+    });
+
+
+    test('punishment checkpoints survive worker restart and cancellation unblocks later actions', async () => {
+        const { RoleEffects } = require('../features/counting/role_effects.js');
+        const guild = { id: 'recover-g', members: {}, roles: {} };
+        const roles = new Map(['team', 'mod', 'destination'].map(id => [id, { id, guild, position: 1 }]));
+        const member = { user: { bot: false }, roles: { cache: new Map(roles) } };
+        member.roles.remove = jest.fn(async id => member.roles.cache.delete(id));
+        member.roles.add = jest.fn().mockRejectedValueOnce(Error('injected role add failure'))
+            .mockImplementation(async id => member.roles.cache.set(id, roles.get(id)));
+        guild.members = { me: { permissions: { has: () => true }, roles: { highest: { position: 10 } } },
+            fetchMe: jest.fn(), fetch: async () => member };
+        guild.roles = { cache: roles, fetch: async id => id ? roles.get(id) : roles };
+        const client = { isReady: () => true, guilds: { fetch: async () => guild } };
+        await dao.manage(guild.id, 'recover-c', 'admin', 'setup', { roleId: 'team', consecutive: true });
+        await dao.manage(guild.id, 'recover-c', 'admin', 'configure', { punishmentRoleId: 'destination' });
+        const submit = id => dao.submit(guild.id, 'recover-c', { messageId: id, authorId: 'member', content: 'hello' },
+            async () => ({ eligible: true, roleIds: [...member.roles.cache.keys()] }));
+        await submit('recover-one');
+        await new RoleEffects({ db: pool, client }).drain();
+        let action = (await pool.query("SELECT * FROM counting_role_action WHERE trigger_message_id='recover-one'")).rows[0];
+        expect(action).toMatchObject({ state: 'pending', planned: true, progress: { team: 'done', mod: 'done', destination: 'done' } });
+        member.roles.cache.set('mod', roles.get('mod'));
+        await pool.query('UPDATE counting_role_action SET next_attempt_at=NOW() WHERE id=$1', [action.id]);
+        member.roles.remove.mockClear(); await new RoleEffects({ db: pool, client }).drain();
+        expect(member.roles.remove).not.toHaveBeenCalled(); expect(member.roles.cache.has('mod')).toBe(true);
+        expect(member.roles.cache.has('destination')).toBe(true);
+        await submit('recover-failed'); await submit('recover-later');
+        await pool.query("UPDATE counting_role_action SET state='failed' WHERE trigger_message_id='recover-failed'");
+        await dao.manage(guild.id, 'recover-c', 'admin', 'cancel-effects');
+        action = (await pool.query("SELECT * FROM counting_role_action WHERE trigger_message_id='recover-failed'")).rows[0];
+        expect(action.state).toBe('cancelled');
+        await new RoleEffects({ db: pool, client }).drain();
+        expect((await pool.query("SELECT state FROM counting_role_action WHERE trigger_message_id='recover-later'")).rows[0].state).toBe('done');
+        expect((await dao.get(guild.id, 'recover-c')).current_count).toBe(0);
     });
 
     test('legacy upgrade is atomic, repeatable and preserves existing game/event identities', async () => {

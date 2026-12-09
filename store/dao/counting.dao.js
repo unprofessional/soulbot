@@ -1,7 +1,7 @@
 const { pool } = require('../db/pool.js');
 const { evaluate, shouldHandle, rolesOf, MAX_ROLES } = require('../../features/counting/domain.js');
 const normalize = row => row && ({ ...row, role_ids: rolesOf(row), current_count: Number(row.current_count), record: Number(row.record) });
-const SNAPSHOT_KEYS = ['id', 'history_id', 'run_id', 'version', 'state', 'role_ids', 'mistake_policy', 'allow_consecutive', 'current_count', 'record', 'last_author_id', 'last_message_id'];
+const SNAPSHOT_KEYS = ['id', 'history_id', 'run_id', 'version', 'state', 'role_ids', 'mistake_policy', 'allow_consecutive', 'reward_role_id', 'punishment_role_id', 'current_count', 'record', 'last_author_id', 'last_message_id'];
 function snapshot(game) {
     return game ? Object.fromEntries(SNAPSHOT_KEYS.map(key => [key, key === 'role_ids' ? rolesOf(game) : game[key] ?? null])) : null;
 }
@@ -54,7 +54,11 @@ class CountingDAO {
             if (!shouldHandle(game, attempt)) return { outcome: 'ignored', game };
             const duplicate = await client.query('SELECT id FROM counting_event WHERE message_id=$1', [attempt.messageId]);
             if (duplicate.rowCount) return { outcome: 'duplicate', game };
-            const eligible = game.state === 'active' ? await eligibility(game) : false;
+            // Shares a lock with the effect worker: member actions commit in order across channels.
+            if (game.reward_role_id || game.punishment_role_id) await client.query(
+                'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`counting-member:${guildId}:${attempt.authorId}`]);
+            const membership = game.state === 'active' ? await eligibility(game) : false;
+            const eligible = typeof membership === 'object' ? membership.eligible : membership;
             const result = evaluate(game, { ...attempt, eligible });
             if (result.outcome === 'accepted') {
                 await client.query(`UPDATE counting_game SET current_count=$2, record=GREATEST(record,$2),last_author_id=$3,last_message_id=$4 WHERE id=$1`,
@@ -64,7 +68,17 @@ class CountingDAO {
             }
             // Every attempted message is deduplicated, including reset-causing mistakes.
             await this.event(client, game, result.outcome, attempt.authorId, attempt.messageId, result.number);
-            return { ...result, game };
+            const kind = result.outcome === 'accepted' ? 'reward'
+                : ['wrong', 'reset', 'format', 'ineligible', 'alternation', 'limit'].includes(result.outcome) ? 'punishment' : null;
+            const destination = kind && game[`${kind}_role_id`];
+            if (destination) {
+                if (!Array.isArray(membership?.roleIds)) throw new Error('Role effect requires a live member role snapshot.');
+                await client.query(`INSERT INTO counting_role_action(game_id,guild_id,channel_id,member_id,kind,to_role_id,trigger_message_id,outcome,role_ids)
+                    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+                [game.id, guildId, channelId, attempt.authorId, kind, destination, attempt.messageId, result.outcome,
+                    kind === 'punishment' ? membership.roleIds.filter(id => id !== guildId) : []]);
+            }
+            return { ...result, game, roleAction: Boolean(destination) };
         });
     }
     async manage(guildId, channelId, actor, action, options = {}) {
@@ -82,7 +96,13 @@ class CountingDAO {
                 game.role_ids = [options.roleId];
             } else {
                 if (!game) throw new Error('No counting game is configured here.');
-                if (action === 'role-add' || action === 'role-remove') {
+                if (action === 'cancel-effects') {
+                    await client.query(`UPDATE counting_role_action SET state='cancelled',updated_at=NOW()
+                        WHERE game_id=$1 AND state='failed'`, [game.id]);
+                } else if (action === 'retry-effects') {
+                    await client.query(`UPDATE counting_role_action SET state='pending',attempts=0,next_attempt_at=NOW(),last_error=NULL,updated_at=NOW()
+                        WHERE game_id=$1 AND state='failed'`, [game.id]);
+                } else if (action === 'role-add' || action === 'role-remove') {
                     if (!options.roleId) throw invalid('Choose an allowed role to add or remove.');
                     const ids = rolesOf(game);
                     if (action === 'role-add') {
@@ -99,6 +119,11 @@ class CountingDAO {
                     if (options.roleId || options.history) throw invalid('Teams are channels now. Use /counting role-add or role-remove; role changes keep all channel history.');
                     await client.query(`UPDATE counting_game SET mistake_policy=COALESCE($2,mistake_policy),allow_consecutive=COALESCE($3,allow_consecutive),version=version+1 WHERE id=$1`,
                         [game.id, options.policy ?? null, options.consecutive ?? null]);
+                    for (const key of ['reward', 'punishment']) {
+                        const option = `${key}RoleId`;
+                        if (Object.hasOwn(options, option)) await client.query(
+                            `UPDATE counting_game SET ${key}_role_id=$2 WHERE id=$1`, [game.id, options[option]]);
+                    }
                 } else if (action === 'reset') {
                     await client.query('UPDATE counting_game SET current_count=0,run_id=run_id+1,last_author_id=NULL,last_message_id=NULL,version=version+1 WHERE id=$1', [game.id]);
                 } else {
@@ -114,11 +139,18 @@ class CountingDAO {
     async suspendMissing(guildId, field, id) {
         if (!['role_id', 'channel_id'].includes(field)) throw new Error('Invalid target');
         const result = await this.db.query(field === 'role_id'
-            ? `SELECT channel_id FROM counting_game g JOIN counting_allowed_role r ON r.game_id=g.id WHERE g.guild_id=$1 AND r.role_id=$2`
+            ? `SELECT channel_id FROM counting_game g WHERE g.guild_id=$1 AND
+                (g.reward_role_id=$2 OR g.punishment_role_id=$2 OR EXISTS
+                    (SELECT 1 FROM counting_allowed_role r WHERE r.game_id=g.id AND r.role_id=$2))`
             : `SELECT channel_id FROM counting_game WHERE guild_id=$1 AND channel_id=$2 AND state <> 'retired'`, [guildId, id]);
         for (const row of result.rows) await this.transaction(guildId, row.channel_id, async (client, game) => {
             if (!game) return;
             if (field === 'role_id') {
+                if (game.reward_role_id === id || game.punishment_role_id === id) {
+                    await client.query(`UPDATE counting_game SET reward_role_id=CASE WHEN reward_role_id=$2 THEN NULL ELSE reward_role_id END,
+                        punishment_role_id=CASE WHEN punishment_role_id=$2 THEN NULL ELSE punishment_role_id END,version=version+1 WHERE id=$1`, [game.id, id]);
+                    await this.event(client, game, 'effect-role-deleted', null, null, null, { roleId: id });
+                }
                 if (!rolesOf(game).includes(id)) return;
                 await client.query('DELETE FROM counting_allowed_role WHERE game_id=$1 AND role_id=$2', [game.id, id]);
                 const state = rolesOf(game).length === 1 && game.state !== 'retired' ? 'suspended' : game.state;

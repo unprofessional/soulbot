@@ -394,3 +394,6 @@ Post-production option: flexible input is deferred, not scheduled or required. K
 - Edited, deleted, bulk-deleted, uncached, and repeatedly delivered events preserve one accepted contribution and restore canonical entries within the stated recovery coverage.
 - Restorations never increment counts or contributor totals; pin work follows the authoritative visible entry.
 - Contributor rankings distinguish lifetime and run totals, survive ordinary resets, and honor history reassignment and channel privacy.
+
+
+Approved exception: [counting role rewards and punishments](counting-role-ladder.md) adds optional per-channel additive rewards and role-wipe punishments. This supersedes the original no-role-mutation boundary only for that mechanic; milestone/gang-warfare effects remain deferred.

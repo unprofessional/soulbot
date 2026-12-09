@@ -46,3 +46,30 @@ CREATE TABLE IF NOT EXISTS counting_event (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS counting_event_game ON counting_event(game_id, history_id, run_id);
+
+-- Optional effects are disabled on every existing game until explicitly configured.
+ALTER TABLE counting_game ADD COLUMN IF NOT EXISTS reward_role_id TEXT;
+ALTER TABLE counting_game ADD COLUMN IF NOT EXISTS punishment_role_id TEXT;
+CREATE TABLE IF NOT EXISTS counting_role_action (
+    id BIGSERIAL PRIMARY KEY,
+    game_id BIGINT NOT NULL REFERENCES counting_game(id) ON DELETE CASCADE,
+    guild_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('reward','punishment')),
+    to_role_id TEXT NOT NULL,
+    trigger_message_id TEXT NOT NULL UNIQUE,
+    outcome TEXT NOT NULL,
+    role_ids TEXT[] NOT NULL DEFAULT '{}',
+    planned BOOLEAN NOT NULL DEFAULT FALSE,
+    progress JSONB NOT NULL DEFAULT '{}',
+    exceptions JSONB NOT NULL DEFAULT '{}',
+    state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','done','failed','cancelled')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS counting_role_action_pending ON counting_role_action(state,next_attempt_at,id);
+CREATE INDEX IF NOT EXISTS counting_role_action_member ON counting_role_action(guild_id,member_id,id);

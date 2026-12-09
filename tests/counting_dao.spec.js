@@ -103,3 +103,49 @@ test('message-event lookup checks the scoped ledger without excluding old accept
     expect(db.query.mock.calls[0][0]).toContain('g.guild_id=$1 AND g.channel_id=$2 AND e.message_id=$3');
     db.query.mockResolvedValue({ rowCount: 0 }); expect(await new CountingDAO(db).hasMessageEvent('g', 'c', 'unknown')).toBe(false);
 });
+
+describe('optional role actions', () => {
+    const membership = async () => ({ eligible: true, roleIds: ['g', 'team', 'mod'] });
+    function effects(overrides = {}) {
+        client.query.mockImplementation(async sql => sql.includes('SELECT *') ? { rows: [{ ...game,
+            reward_role_id: 'reward', punishment_role_id: 'punishment', ...overrides }] } : { rows: [], rowCount: 0 });
+    }
+    test.each([
+        ['accepted', '2', {}, true], ['wrong', '9', { mistake_policy: 'reject' }, true],
+        ['reset', '9', {}, true], ['format', 'hello', {}, true],
+        ['alternation', '2', { last_author_id: 'b' }, true],
+        ['ineligible', '2', {}, false], ['limit', '2', { current_count: Number.MAX_SAFE_INTEGER }, true],
+    ])('%s creates exactly one durable intent with the message ledger', async (outcome, content, changes, eligible) => {
+        effects(changes);
+        expect((await dao.submit('g', 'c', { ...attempt, content }, async () => ({ ...(await membership()), eligible }))).outcome).toBe(outcome);
+        const insert = client.query.mock.calls.find(([sql]) => sql.includes('INSERT INTO counting_role_action'));
+        expect(insert[1].slice(3, 8)).toEqual(['b', outcome === 'accepted' ? 'reward' : 'punishment', outcome === 'accepted' ? 'reward' : 'punishment', 'm', outcome]);
+        expect(insert[1][8]).toEqual(outcome === 'accepted' ? [] : ['team', 'mod']);
+        expect(client.query.mock.calls.at(-1)[0]).toBe('COMMIT');
+    });
+    test.each(['paused', 'suspended', 'retired'])('%s creates no role action', async state => {
+        effects({ state }); await dao.submit('g', 'c', attempt, membership);
+        expect(client.query.mock.calls.some(([sql]) => sql.includes('INSERT INTO counting_role_action'))).toBe(false);
+    });
+    test('outbox failure rolls back the count, and replay never queues another action', async () => {
+        effects(); const original = client.query.getMockImplementation();
+        client.query.mockImplementation(async (sql, args) => {
+            if (sql.includes('INSERT INTO counting_role_action')) throw Error('outbox unavailable');
+            return original(sql, args);
+        });
+        await expect(dao.submit('g', 'c', attempt, membership)).rejects.toThrow('outbox unavailable');
+        expect(client.query).toHaveBeenCalledWith('ROLLBACK');
+        expect(client.query).not.toHaveBeenCalledWith('COMMIT');
+        effects(); const impl = client.query.getMockImplementation();
+        client.query.mockImplementation(async (sql, args) => sql.includes('SELECT id') ? { rowCount: 1 } : impl(sql, args));
+        expect((await dao.submit('g', 'c', attempt, membership)).outcome).toBe('duplicate');
+    });
+    test('explicit clear preserves other settings and effect edits invalidate previews', async () => {
+        effects();
+        await dao.manage('g', 'c', 'admin', 'configure', { rewardRoleId: null });
+        expect(client.query).toHaveBeenCalledWith('UPDATE counting_game SET reward_role_id=$2 WHERE id=$1', ['1', null]);
+        expect(client.query.mock.calls.some(([sql]) => sql.includes('SET punishment_role_id=$2'))).toBe(false);
+        const { snapshot } = require('../store/dao/counting.dao.js');
+        expect(snapshot({ ...game, reward_role_id: 'x' })).not.toEqual(snapshot({ ...game, reward_role_id: 'y' }));
+    });
+});
