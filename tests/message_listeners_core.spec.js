@@ -39,6 +39,7 @@ jest.mock('../config/env_config.js', () => ({
 
 jest.mock('../app/lifecycle.js', () => ({
     shouldAcceptWork: jest.fn(() => true),
+    registerDrainHandler: jest.fn(),
 }));
 
 const { initializeListeners } = require('../message_listeners/core.js');

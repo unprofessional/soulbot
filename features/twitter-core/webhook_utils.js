@@ -207,15 +207,17 @@ const sendWebhookProxyMessageInternal = async (
     files = [],
     communityNotes,
     originalLink,
-    { preferProvidedContent = false, extraEmbeds = [], preserveLinkEmbeds = false, kind } = {}
+    { preferProvidedContent = false, extraEmbeds = [], preserveLinkEmbeds = false, kind, isolated = false } = {}
 ) => {
     const parentChannel = message.channel.isThread() ? message.channel.parent : message.channel;
-    const webhooks = await parentChannel.fetchWebhooks();
+    if (!isolated) {
+        const webhooks = await parentChannel.fetchWebhooks();
 
-    // Clean up bot-owned webhooks first
-    const botWebhooks = webhooks.filter(wh => wh.owner?.id === message.client.user.id);
-    for (const webhook of botWebhooks.values()) {
-        await webhook.delete().catch(err => console.warn(`Failed to delete webhook: ${err}`));
+        // Clean up bot-owned webhooks first
+        const botWebhooks = webhooks.filter(wh => wh.owner?.id === message.client.user.id);
+        for (const webhook of botWebhooks.values()) {
+            await webhook.delete().catch(err => console.warn(`Failed to delete webhook: ${err}`));
+        }
     }
 
     const embeds = [
@@ -247,15 +249,15 @@ const sendWebhookProxyMessageInternal = async (
         const modifiedContent = preserveLinkEmbeds ? rawContent : trimQueryParamsFromTwitXUrl(rawContent);
 
         // If this was a reply, simulate it with a header + quote
-        const replyMeta = await getReplyMeta(message);
+        const replyMeta = isolated ? null : await getReplyMeta(message);
         const finalContent = buildSimulatedReplyText(message, modifiedContent, replyMeta);
 
         // Allow only explicit user mentions already present in the rendered text.
         // This preserves intentional <@user> wakeups while still blocking
         // @everyone/@here and role mentions from being parsed.
-        const allowedMentions = buildAllowedMentions(finalContent, replyMeta);
+        const allowedMentions = isolated ? { parse: [] } : buildAllowedMentions(finalContent, replyMeta);
 
-        await webhook.send({
+        const proxy = await webhook.send({
             content: finalContent,
             ...(embeds.length && { embeds }),
             ...(threadId && { threadId }),
@@ -264,6 +266,13 @@ const sendWebhookProxyMessageInternal = async (
             files,
             allowedMentions,
         });
+        if (isolated) {
+            try { await message.delete(); }
+            catch (error) {
+                await webhook.deleteMessage(proxy.id, threadId).catch(() => {});
+                throw error;
+            }
+        }
     } catch (error) {
         console.error('>>> sendWebhookProxyMsg error:', error);
         await webhook.delete().catch(err => console.warn(`Failed to delete webhook after send error: ${err}`));
@@ -271,7 +280,7 @@ const sendWebhookProxyMessageInternal = async (
         throw error;
     }
 
-    await message.delete().catch(err => console.warn(`Failed to delete source message: ${err}`));
+    if (!isolated) await message.delete().catch(err => console.warn(`Failed to delete source message: ${err}`));
     await webhook.delete().catch(err => console.warn(`Failed to delete webhook: ${err}`));
 };
 
@@ -315,14 +324,14 @@ const sendTwitterFallback = async (message, originalLink, communityNotes) => {
     });
 };
 
-const sendWebhookReplacementMsg = async (message, content, files = []) => {
+const sendWebhookReplacementMsg = async (message, content, files = [], options = {}) => {
     return sendWebhookProxyMessageInternal(
         message,
         content,
         files,
         undefined,
         undefined,
-        { preferProvidedContent: true }
+        { ...options, preferProvidedContent: true }
     );
 };
 

@@ -153,3 +153,17 @@ WHERE meta->>'kind' = 'twitter_render'
 INSERT INTO feature (type, enabled)
 VALUES ('twitter', TRUE)
 ON CONFLICT (type) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS spamton_message (
+    message_id TEXT PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS spamton_media (
+    guild_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    original_message_id TEXT NOT NULL,
+    times BIGINT NOT NULL DEFAULT 1,
+    PRIMARY KEY (guild_id, channel_id, user_id, fingerprint)
+);
