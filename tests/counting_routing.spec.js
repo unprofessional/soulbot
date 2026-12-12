@@ -8,7 +8,7 @@ jest.mock('../features/twitter-core/twitter_handler.js', () => ({ handleTwitterU
 jest.mock('../features/reactions/hilarious_reacts.js', () => ({ handleHilariousReactionAdd: jest.fn() }));
 jest.mock('../store/services/messages.service.js', () => ({ updateMessage: jest.fn(), deleteMessage: jest.fn() }));
 jest.mock('../store/features.js', () => ({ getFeature: jest.fn() }));
-jest.mock('../app/lifecycle.js', () => ({ shouldAcceptWork: () => true }));
+jest.mock('../app/lifecycle.js', () => ({ shouldAcceptWork: () => true, registerDrainHandler: jest.fn() }));
 const { initializeListeners } = require('../message_listeners/core.js');
 const { handleMessage } = require('../features/counting/service.js');
 const { logMessage } = require('../logger/logger.js');
