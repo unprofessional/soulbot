@@ -6,6 +6,7 @@ const {
     enforceGoldyRole,
     enforceOwnerProxyRole,
 } = require('../features/role-enforcement/role-enforcement.js');
+const { handleSpamton, registerSpamtonDrain } = require('../features/spamton/service.js');
 const { handleSpeakEnglishRole } = require('../features/translation/auto_speak_english.js');
 const { logMessage } = require('../logger/logger.js');
 const { handleTwitterUrl } = require('../features/twitter-core/twitter_handler.js');
@@ -20,6 +21,7 @@ const isABot = message => message.author.bot;
 const isSelf = message => message.author.id === soulbotUserId;
 
 async function initializeListeners(client) {
+    registerSpamtonDrain();
     client.on(Events.MessageCreate, async (message) => {
         if (!shouldAcceptWork()) {
             return;
@@ -33,6 +35,7 @@ async function initializeListeners(client) {
         const isUser = !isSelf(message) && !isABot(message);
 
         if (isUser) {
+            if (await handleSpamton(message)) return;
             const consumedByOwnerProxy = await enforceOwnerProxyRole(message);
             if (consumedByOwnerProxy) return;
 
