@@ -64,6 +64,7 @@ const addMessage = async (message) => {
                 originalLink: pendingRenderOwnership.originalLink || null,
                 threadId: pendingRenderOwnership.threadId || null,
                 renderEmbedsCaptured: true,
+                ...(pendingRenderOwnership.renderVersion != null && { renderVersion: pendingRenderOwnership.renderVersion }),
                 renderEmbeds: serializeMessageEmbeds(message.embeds),
             }
             : {};

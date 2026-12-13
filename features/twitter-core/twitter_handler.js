@@ -1,3 +1,4 @@
+const { TWITTER_RENDER_VERSION } = require('./render_version.js');
 /* eslint-disable no-empty */
 
 // features/twitter-core/twitter_handler.js
@@ -90,7 +91,7 @@ async function tryReuseCachedTweetRender(message, originalLink) {
         ? cachedRender.attachments.find(Boolean)
         : null;
 
-    if (!attachmentUrl) {
+    if (!attachmentUrl || cachedRender.meta?.renderVersion !== TWITTER_RENDER_VERSION) {
         return false;
     }
 

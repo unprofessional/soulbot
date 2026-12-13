@@ -126,7 +126,7 @@ describe('twitter_handler deterministic fixture flows', () => {
             channel_id: 'other-channel',
             attachments: ['https://cdn.discordapp.com/attachments/rendered.png?ex=1'],
             meta: {
-                kind: 'twitter_render',
+                kind: 'twitter_render', renderVersion: 1,
                 originalLink: fixture.tweetURL,
             },
         });
@@ -164,7 +164,7 @@ describe('twitter_handler deterministic fixture flows', () => {
             channel_id: 'other-channel',
             attachments: ['https://cdn.discordapp.com/attachments/missing.png'],
             meta: {
-                kind: 'twitter_render',
+                kind: 'twitter_render', renderVersion: 1,
                 originalLink: fixture.tweetURL,
             },
         });
@@ -186,6 +186,19 @@ describe('twitter_handler deterministic fixture flows', () => {
         );
     });
 
+    test('rebuilds a video cached before the color emoji renderer even if embeds were captured', async () => {
+        const fixture = loadJsonFixture('2040243625179668887.json');
+        global.fetch = jest.fn();
+        findLatestTweetRenderByOriginalLinkAcrossGuilds.mockResolvedValue({
+            attachments: ['https://cdn.discordapp.com/attachments/old.mp4'],
+            meta: { kind: 'twitter_render', renderEmbedsCaptured: true },
+        });
+        fetchMetadata.mockResolvedValue({ ...fixture });
+        await handleTwitterUrl(buildMessage(fixture.tweetURL), { guildId: 'guild-1' });
+        expect(global.fetch).not.toHaveBeenCalled();
+        expect(renderTwitterPost).toHaveBeenCalled();
+    });
+
     test('refreshes legacy animated cache rows that cannot preserve quote embeds', async () => {
         const fixture = loadJsonFixture('2040243625179668887.json');
         const message = buildMessage(fixture.tweetURL);
@@ -193,7 +206,7 @@ describe('twitter_handler deterministic fixture flows', () => {
         findLatestTweetRenderByOriginalLinkAcrossGuilds.mockResolvedValue({
             message_id: 'cached-gif-1',
             attachments: ['https://cdn.discordapp.com/attachments/twitter.gif?ex=1'],
-            meta: { kind: 'twitter_render', originalLink: fixture.tweetURL },
+            meta: { kind: 'twitter_render', renderVersion: 1, originalLink: fixture.tweetURL },
         });
         fetchMetadata.mockResolvedValue({ ...fixture });
 
@@ -223,7 +236,7 @@ describe('twitter_handler deterministic fixture flows', () => {
             message_id: 'cached-gif-2',
             attachments: ['https://cdn.discordapp.com/attachments/twitter.gif?ex=1'],
             meta: {
-                kind: 'twitter_render',
+                kind: 'twitter_render', renderVersion: 1,
                 originalLink: fixture.tweetURL,
                 renderEmbedsCaptured: true,
                 renderEmbeds: [quoteEmbed],
