@@ -22,3 +22,27 @@ test.each([
     expect(hasColor(ctx)).toBe(true);
     expect(textWidth(ctx, '1234567890')).toBe(ctx.measureText('1234567890').width);
 });
+
+test('the video overlay draws the saluting face in color', async () => {
+    const { mkdtemp, rm } = require('node:fs/promises');
+    const { tmpdir } = require('node:os');
+    const { join } = require('node:path');
+    const { loadImage } = require('canvas');
+    const { createTwitterVideoCanvas } = require('../features/twitter-video/twitter_video_canvas.js');
+    const folder = await mkdtemp(join(tmpdir(), 'soulbot-video-emoji-'));
+    try {
+        const output = join(folder, 'overlay.png');
+        await createTwitterVideoCanvas({
+            user_name: 'Test author',
+            user_screen_name: 'test',
+            text: 'God bless our troops 🫡',
+            _canvasOutputPath: output,
+        });
+        const overlay = await loadImage(output);
+        const ctx = createCanvas(400, 80).getContext('2d');
+        ctx.drawImage(overlay, 0, -75);
+        expect(hasColor(ctx)).toBe(true);
+    } finally {
+        await rm(folder, { recursive: true, force: true });
+    }
+});

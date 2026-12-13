@@ -1,3 +1,4 @@
+const { TWITTER_RENDER_VERSION } = require('./render_version.js');
 // features/twitter-core/webhook_utils.js
 
 const { toFixupx } = require('./fetch_metadata.js');
@@ -239,6 +240,7 @@ const sendWebhookProxyMessageInternal = async (
         originalChannelId: message.channel?.id || null,
         originalLink: originalLink || null,
         threadId: threadId || null,
+        renderVersion: TWITTER_RENDER_VERSION,
         kind: kind || (preferProvidedContent ? 'message_replacement' : 'twitter_render'),
     });
 
@@ -482,6 +484,7 @@ const sendInteractionWebhookProxy = async (interaction, content, { files = [], o
             originalLink,
             threadId: channel.isThread() ? channel.id : null,
             kind: 'twitter_render',
+            renderVersion: TWITTER_RENDER_VERSION,
         });
     }
 
