@@ -1,3 +1,4 @@
+const { textWidth, drawText, graphemes } = require('./emoji_text.js');
 function drawVerifiedBadge(ctx, x, y, size = 32, type = null) {
     ctx.save();
     ctx.translate(x, y);
@@ -31,12 +32,12 @@ function drawAuthorName(ctx, metadata, x, baseline, maxWidth) {
     const gap = 5;
     const reserve = verified ? badgeSize + gap : 0;
     let name = String(metadata.authorUsername || '');
-    if (ctx.measureText(name).width > maxWidth - reserve) {
-        while (name && ctx.measureText(name + '…').width > maxWidth - reserve) name = name.slice(0, -1);
+    if (textWidth(ctx, name) > maxWidth - reserve) {
+        while (name && textWidth(ctx, name + '…') > maxWidth - reserve) name = [...graphemes(name)].slice(0, -1).join('');
         name += '…';
     }
-    ctx.fillText(name, x, baseline);
-    if (verified) drawVerifiedBadge(ctx, x + ctx.measureText(name).width + gap, baseline - size * 0.38, badgeSize, metadata.user_verification_type);
+    drawText(ctx, name, x, baseline);
+    if (verified) drawVerifiedBadge(ctx, x + textWidth(ctx, name) + gap, baseline - size * 0.38, badgeSize, metadata.user_verification_type);
 }
 
 module.exports = { drawVerifiedBadge, drawAuthorName };

@@ -13,6 +13,7 @@ const fontAssignments = [];
 const canvasCreations = [];
 
 jest.mock('canvas', () => ({
+    Image: jest.requireActual('canvas').Image,
     createCanvas: jest.fn((width, height) => {
         canvasCreations.push({ width, height });
         let currentFont = '';
