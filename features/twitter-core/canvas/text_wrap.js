@@ -1,3 +1,4 @@
+const { textWidth, graphemes } = require('./emoji_text.js');
 // features/twitter-core/canvas/text_wrap.js
 
 /**
@@ -22,7 +23,7 @@ function getWrappedText(ctx, text, maxWidthPx, { preserveEmptyLines = true } = {
 
         for (let i = 1; i < words.length; i++) {
             const testLine = `${currentLine} ${words[i]}`;
-            const width = ctx.measureText(testLine).width;
+            const width = textWidth(ctx, testLine);
             if (width < maxWidthPx) {
                 currentLine = testLine;
             } else {
@@ -57,7 +58,7 @@ function threadBubbleWrapText(ctx, text, maxWidth, maxLines = 4) {
 
         for (const word of words) {
             const testLine = currentLine ? `${currentLine} ${word}` : word;
-            const testWidth = ctx.measureText(testLine).width;
+            const testWidth = textWidth(ctx, testLine);
 
             if (testWidth <= maxWidth) {
                 currentLine = testLine;
@@ -85,8 +86,8 @@ function threadBubbleWrapText(ctx, text, maxWidth, maxLines = 4) {
 
     if (lines.length === maxLines && totalWordsLength > linesJoinedLength) {
         let line = lines[maxLines - 1];
-        while (ctx.measureText(line + '…').width > maxWidth && line.length > 0) {
-            line = line.slice(0, -1);
+        while (textWidth(ctx, line + '…') > maxWidth && line.length > 0) {
+            line = [...graphemes(line)].slice(0, -1).join('');
         }
         lines[maxLines - 1] = line + '…';
     }

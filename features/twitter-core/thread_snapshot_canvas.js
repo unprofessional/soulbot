@@ -1,3 +1,4 @@
+const { textWidth, drawText, graphemes } = require('./canvas/emoji_text.js');
 const { drawVerifiedBadge } = require('./canvas/verified_badge');
 const { drawXLogo } = require('./canvas/x_logo');
 const { createCanvas, loadImage } = require('canvas');
@@ -34,8 +35,8 @@ function rounded(ctx, x, y, w, h, r = 28) {
 
 function fit(ctx, text, width) {
     let value = String(text || '');
-    if (ctx.measureText(value).width <= width) return value;
-    while (value && ctx.measureText(value + '…').width > width) value = value.slice(0, -1);
+    if (textWidth(ctx, value) <= width) return value;
+    while (value && textWidth(ctx, value + '…') > width) value = [...graphemes(value)].slice(0, -1).join('');
     return value + '…';
 }
 
@@ -45,12 +46,12 @@ function wrap(ctx, text, width, limit = 80) {
     for (const paragraph of text.replace(/https:\/\/t\.co\/\S+/g, '').trim().split('\n')) {
         let line = '';
         for (const word of paragraph.split(/\s+/)) {
-            if (line && ctx.measureText(`${line} ${word}`).width > width) {
+            if (line && textWidth(ctx, `${line} ${word}`) > width) {
                 lines.push(line);
                 line = '';
             }
-            for (const char of (line ? ' ' : '') + word) {
-                if (line && ctx.measureText(line + char).width > width) {
+            for (const char of graphemes((line ? ' ' : '') + word)) {
+                if (line && textWidth(ctx, line + char) > width) {
                     lines.push(line);
                     line = '';
                 }
@@ -117,8 +118,8 @@ function header(ctx, post, img, x, y, width, expanded = false, small = false, sh
     ctx.font = font(small ? 28 : 32, true);
     ctx.fillStyle = WHITE;
     const name = fit(ctx, post.user_name, width - size - (expanded ? 80 : 290));
-    ctx.fillText(name, tx, y + 31);
-    const nameEnd = tx + ctx.measureText(name).width;
+    drawText(ctx, name, tx, y + 31);
+    const nameEnd = tx + textWidth(ctx, name);
     if (post.user_verified) drawVerifiedBadge(ctx, nameEnd + 6, y + 20, 32, post.user_verification_type);
     ctx.font = font(30);
     ctx.fillStyle = MUTED;
