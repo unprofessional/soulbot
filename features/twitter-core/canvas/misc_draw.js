@@ -1,3 +1,4 @@
+const { textWidth, drawText } = require('./emoji_text.js');
 // features/twitter-core/canvas/misc_draw.js
 
 const TRANSLATION_MARKER_RE = /^\[Translated from [^\]]+\]$/;
@@ -130,15 +131,15 @@ function drawDescriptionText(ctx, text, x, y) {
     for (const match of value.matchAll(tokens)) {
         if (match.index > offset) {
             ctx.fillStyle = baseColor;
-            ctx.fillText(value.slice(offset, match.index), x + ctx.measureText(value.slice(0, offset)).width, y);
+            drawText(ctx, value.slice(offset, match.index), x + textWidth(ctx, value.slice(0, offset)), y);
         }
         ctx.fillStyle = '#1d9bf0';
-        ctx.fillText(match[0], x + ctx.measureText(value.slice(0, match.index)).width, y);
+        drawText(ctx, match[0], x + textWidth(ctx, value.slice(0, match.index)), y);
         offset = match.index + match[0].length;
     }
     ctx.fillStyle = baseColor;
     if (offset < value.length || !value.length) {
-        ctx.fillText(value.slice(offset), x + (offset ? ctx.measureText(value.slice(0, offset)).width : 0), y);
+        drawText(ctx, value.slice(offset), x + (offset ? textWidth(ctx, value.slice(0, offset)) : 0), y);
     }
 }
 
