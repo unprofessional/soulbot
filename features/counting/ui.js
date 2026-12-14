@@ -45,7 +45,7 @@ async function help(i, params = {}) {
     });
     let text = `**Your counting channels**\n${unavailable ? 'Channel list temporarily unavailable. Retry /counting help; managers can check /counting status.' : entries.join('\n\n') || 'No counting channels are available to you. Ask a server manager, or use the setup steps below if you manage this server.'}`;
     if (!unavailable) text += `\n${requested > pages ? `Page ${requested} is unavailable; showing last page. ` : ''}Page ${page}/${pages}.${page < pages ? ` Next: /counting help page:${page + 1}.` : ''}${page > 1 ? ` Previous: /counting help page:${page - 1}.` : ''}`;
-    text += '\n\n**How to play**\nCount together: 1, 2, 3… Post only the next number. ✅ means accepted. Your channel’s rules decide whether teammates take turns and whether mistakes restart the count. Use /counting current before posting; /counting settings explains active rules. Offline posts may be missed.';
+    text += '\n\n**How to play**\nCount together: 1, 2, 3… Post only the next number. ✅ means accepted. Your channel’s rules decide whether teammates take turns and that eligible members’ mistakes reset the count to 0. Use /counting current before posting; /counting settings explains active rules. Offline posts may be missed.';
     const channelId = params.channelId;
     if (channelId && context) {
         const game = games?.find(g => g.channel_id === channelId);
@@ -94,13 +94,13 @@ async function read(i, action, params, context) {
 }
 function preview(i, action, channel, game, options, roleId) {
     let description;
-    if (action === 'setup') description = `**Start counting in <#${channel.id}> for <@&${roleId}>?**\nStart at **1**. Teammates take turns. Wrong numbers keep progress. Change rules later with /counting configure.\nMembers need that role already; setup does not assign it or change channel access. Only counting posts belong here while active; invalid posts are removed when Soulbot has permission.`;
+    if (action === 'setup') description = `**Start counting in <#${channel.id}> for <@&${roleId}>?**\nStart at **1**. Teammates take turns. Counting mistakes reset the count to 0. Change rules later with /counting configure.\nMembers need that role already; setup does not assign it or change channel access. Only counting posts belong here while active; mistakes stay visible with a ❌.`;
     else if (action === 'cancel-effects') description = '**Cancel failed role actions in this channel?**\nOnly failed actions are cancelled. Already completed role changes are not undone. Later actions for those members can proceed.';
     else if (action === 'retry-effects') description = '**Retry failed role actions in this channel?**\nFix role permissions first. Previously committed actions keep their original destination and removal plan. Later actions for the same member wait until earlier failures are resolved.';
     else if (action === 'reset') description = `**Restart <#${channel.id}> at 1?**\nLast: ${game.current_count}. Best ${game.record} and all accepted contributions for this team history are preserved. The current run and last-turn restriction are cleared.`;
     else if (action === 'retire') description = `**Retire <#${channel.id}>?**\nRemove it from team standings and allow normal chat. Saved progress and contribution history remain. A manager can use ${copy.example('resume', channel.id)} to reactivate it.`;
     else if (action === 'role-add' || action === 'role-remove') description = `**${action === 'role-add' ? 'Allow' : 'Remove'} <@&${options.roleId}> ${action === 'role-add' ? 'in' : 'from'} team <#${channel.id}>?**\nMembers need any one allowed role. The channel keeps its shared count, best, turns, and contributor history; this changes eligibility only. Channel permissions are unchanged.`;
-    else description = `**Change rules in <#${channel.id}>?**\n${copy.rules({ ...game, mistake_policy: options.policy ?? game.mistake_policy, allow_consecutive: options.consecutive ?? game.allow_consecutive, reward_role_id: Object.hasOwn(options, 'rewardRoleId') ? options.rewardRoleId : game.reward_role_id, punishment_role_id: Object.hasOwn(options, 'punishmentRoleId') ? options.punishmentRoleId : game.punishment_role_id })}\nOmitted settings stay unchanged.`;
+    else description = `**Change rules in <#${channel.id}>?**\n${copy.rules({ ...game, allow_consecutive: options.consecutive ?? game.allow_consecutive, reward_role_id: Object.hasOwn(options, 'rewardRoleId') ? options.rewardRoleId : game.reward_role_id, punishment_role_id: Object.hasOwn(options, 'punishmentRoleId') ? options.punishmentRoleId : game.punishment_role_id })}\nOmitted settings stay unchanged.`;
 
     const group = { used: false };
     const data = { action: 'confirm', managementAction: action, channelId: channel.id, options, expected: snapshot(game), group };
@@ -162,7 +162,7 @@ async function manage(i, action, params, context) {
         return preview(i, action, channel, game, { roleId: options.roleId, roleWarning: action === 'role-add' ? await roleWarning(i.guild, options.roleId) : null });
     }
     if (action === 'configure') {
-        const changes = options.policy || options.consecutive != null || ['rewardRoleId', 'punishmentRoleId'].some(key => Object.hasOwn(options, key));
+        const changes = options.consecutive != null || ['rewardRoleId', 'punishmentRoleId'].some(key => Object.hasOwn(options, key));
         if (!changes) return read(i, 'configure', { channelId }, context);
         await validate(i.guild, channel, rolesOf(game).filter(id => context.roles.has(id))[0]);
         await validateEffects(i.guild, options);
@@ -188,7 +188,7 @@ async function confirm(i, data, context) {
     }
     try {
         await service.serial(`${i.guildId}:${channel.id}`, () => service.dao.manage(i.guildId, channel.id, i.user.id, data.managementAction, {
-            ...data.options, ...(data.managementAction === 'setup' ? { roleId: data.options.roleId, policy: 'reject', consecutive: false } : {}), expected: data.expected,
+            ...data.options, ...(data.managementAction === 'setup' ? { roleId: data.options.roleId, consecutive: false } : {}), expected: data.expected,
         }));
     } catch (error) {
         if (error.code !== 'COUNTING_STALE') throw error;
@@ -240,7 +240,6 @@ async function execute(i) {
             options.roleId = i.options.getRole('role', true)?.id;
         } else if (action === 'configure') {
             if (i.options.data?.[0]?.options?.some(o => ['role', 'history'].includes(o.name))) throw userError('Channels are teams now. Use /counting role-add or role-remove for eligibility; /counting configure changes rules only. Channel history is preserved.');
-            options.policy = i.options.getString('mistakes');
             options.consecutive = i.options.getBoolean('consecutive');
             for (const key of ['reward', 'punishment']) {
                 const role = i.options.getRole(`${key}-role`);

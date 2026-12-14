@@ -185,3 +185,17 @@ test('the next fresh number still follows normal counting after an offline drop'
     expect(service.dao.submit).toHaveBeenCalledTimes(1);
     expect(fresh.react).toHaveBeenCalledWith('✅'); expect(old.react).not.toHaveBeenCalled();
 });
+
+test('a ruined count keeps the offending message, reacts, and pings only its author', async () => {
+    const game = { state: 'active', current_count: 42 };
+    service.dao.get.mockResolvedValue(game);
+    service.dao.submit.mockResolvedValue({ game, outcome: 'reset', ruined: true });
+    const m = message({ content: '100', delete: jest.fn() });
+    expect(await service.handleMessage(m)).toBe(true);
+    expect(m.delete).not.toHaveBeenCalled();
+    expect(m.react).toHaveBeenCalledWith('❌');
+    expect(m.reply).toHaveBeenCalledWith({
+        content: '<@u> ruined the count. Wrong number. Reset to **0**. Next: **1**.',
+        allowedMentions: { parse: [], users: ['u'], repliedUser: false },
+    });
+});

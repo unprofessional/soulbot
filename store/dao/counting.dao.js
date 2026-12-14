@@ -74,14 +74,15 @@ class CountingDAO {
                     'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`counting-member:${guildId}:${attempt.authorId}`]);
                 const eligible = typeof membership === 'object' ? membership.eligible : membership;
                 const result = evaluate(game, { ...attempt, eligible });
+                const ruined = ['reset', 'format', 'alternation'].includes(result.outcome);
                 if (result.outcome === 'accepted') {
                     await client.query(`UPDATE counting_game SET current_count=$2, record=GREATEST(record,$2),last_author_id=$3,last_message_id=$4 WHERE id=$1`,
                         [game.id, result.number, attempt.authorId, attempt.messageId]);
-                } else if (result.outcome === 'reset') {
+                } else if (ruined) {
                     await client.query('UPDATE counting_game SET current_count=0,run_id=run_id+1,last_author_id=NULL,last_message_id=NULL WHERE id=$1', [game.id]);
                 }
                 // Every attempted message is deduplicated, including reset-causing mistakes.
-                await this.event(client, game, result.outcome, attempt.authorId, attempt.messageId, result.number);
+                await this.event(client, game, result.outcome, attempt.authorId, attempt.messageId, result.number, ruined ? { ruined: true } : {});
                 const kind = result.outcome === 'accepted' ? 'reward'
                     : ['wrong', 'reset', 'format', 'ineligible', 'alternation', 'limit'].includes(result.outcome) ? 'punishment' : null;
                 const destination = kind && game[`${kind}_role_id`];
@@ -92,7 +93,7 @@ class CountingDAO {
                     [game.id, guildId, channelId, attempt.authorId, kind, destination, attempt.messageId, result.outcome,
                         membership.roleIds.filter(id => id !== guildId)]);
                 }
-                return { ...result, game, roleAction: Boolean(destination) };
+                return { ...result, game, ruined, roleAction: Boolean(destination) };
             });
             if (result !== retry) return result;
         }

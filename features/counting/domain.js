@@ -17,7 +17,7 @@ function evaluate(game, attempt) {
     if (!Number.isSafeInteger(number)) return { outcome: 'format' };
     if (!game.allow_consecutive && game.last_author_id === attempt.authorId) return { outcome: 'alternation' };
     if (game.current_count >= MAX_COUNT) return { outcome: 'limit' };
-    if (number !== game.current_count + 1) return { outcome: game.mistake_policy === 'reset' ? 'reset' : 'wrong' };
+    if (number !== game.current_count + 1) return { outcome: 'reset' };
     return { outcome: 'accepted', number };
 }
 module.exports = { evaluate, MAX_COUNT, MAX_ROLES, rolesOf, shouldHandle };
