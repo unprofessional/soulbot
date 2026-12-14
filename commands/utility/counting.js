@@ -27,7 +27,6 @@ for (const [action, description] of Object.entries(descriptions)) {
         if (['help', 'leaderboard', 'top'].includes(action)) sub.addIntegerOption(o => o.setName('page').setDescription(action === 'help' ? 'Your teams page (5 per page); default 1.' : 'Results page (10 per page); default 1.').setMinValue(1).setMaxValue(1000000));
         if (action === 'top') sub.addStringOption(o => o.setName('scope').setDescription('Default: all accepted contributions for the current team history.').addChoices({ name: 'All team history (survives ordinary resets)', value: 'lifetime' }, { name: 'Since the last restart at 1 (current run)', value: 'run' }));
         if (action === 'configure') {
-            sub.addStringOption(o => o.setName('mistakes').setDescription('Wrong-number behavior; leave empty to keep the current rule.').addChoices({ name: 'Keep progress on wrong numbers', value: 'reject' }, { name: 'Restart at 1 on a wrong number', value: 'reset' }));
             sub.addBooleanOption(o => o.setName('consecutive').setDescription('True: allow consecutive turns. False: teammates take turns.'));
             sub.addRoleOption(o => o.setName('reward-role').setDescription('Correct count: remove ALL removable roles, then add this role.'));
             sub.addRoleOption(o => o.setName('punishment-role').setDescription('Any counting mistake: remove ALL removable roles, then add this role.'));

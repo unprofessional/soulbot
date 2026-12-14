@@ -6,11 +6,11 @@ Use `/counting help` in any server channel. Members get their readable teams, wh
 
 1. Each counting channel is a team. Choose existing roles such as squad and mod, or create/assign roles in Discord. At least two humans across the allowed roles are needed for default take-turn play.
 2. Prepare a dedicated normal text channel for each team. Grant participating roles View Channel, Read Message History, and Send Messages. Configure team-only access yourself if desired; other overrides can grant access. Test as ordinary members, since owners/administrators bypass restrictions.
-3. Give Soulbot those same three channel permissions. Add Reactions enables check marks; Manage Messages enables invalid-post cleanup. Soulbot does not assign roles or edit permissions.
+3. Give Soulbot those same three channel permissions. Add Reactions enables ✅ and ❌. Soulbot does not assign roles or edit permissions.
 4. **Enter the target channel** and run `/counting setup role:@RedTeam`, selecting the real role in the option picker. Role is the only setup option. Review the defaults and confirm Start counting within two minutes. For more eligible roles, run `/counting role-add role:@mod` in that same channel and confirm. Repeat for up to ten roles total. Another channel may allow the same roles.
 5. Check `/counting status`, check ordinary-member access, and explicitly choose Post channel guide. One teammate posts 1 and a different teammate posts 2. Use `/counting leaderboard` to compare teams.
 
-Defaults: start at 1; teammates take turns; wrong numbers preserve progress. Use `/counting configure` later to change rules. One game per guild/channel is supported; roles can participate in any number of channels. A retired channel keeps its game record; configure/resume it rather than running setup again.
+Defaults: start at 1; teammates take turns; eligible members’ counting mistakes reset the count to 0. Use `/counting configure` later to change rules. One game per guild/channel is supported; roles can participate in any number of channels. A retired channel keeps its game record; configure/resume it rather than running setup again.
 
 ## Play and understand the rules
 
@@ -30,7 +30,7 @@ Rankings use 10 entries per page and shared competition places (1, 1, 3). Equal 
 
 Manage Server is required at execution and again on confirmation. Preparation may require additional Discord permissions; ask an administrator if you cannot create roles/channels.
 
-- `/counting configure` without changes shows the rules/editor. Set `mistakes:reset` to restart at 1 after a wrong number; set `consecutive:true` to allow back-to-back turns. Omitted settings stay unchanged. A preview explains supplied changes.
+- `/counting configure` without changes shows the rules/editor. Set `consecutive:true` to allow back-to-back turns. Omitted settings stay unchanged. A preview explains supplied changes.
 - `/counting role-add role:…` and `/counting role-remove role:…`, inside the target channel, edit its eligibility list with a confirmation. Maximum ten distinct roles; add a replacement before removing the last role. Counts, best, turns, runs, and contributor history always stay intact. Repeated adds/removing an unlisted role are harmless.
 - Configure changes rules only. Old configure role/history options are retired; use the role commands. A channel stays the same team regardless of who is eligible.
 - `/counting pause` preserves progress; `/counting resume` checks prerequisites and continues.
@@ -88,7 +88,7 @@ Automated checks do not replace this live Discord gate.
 
 In each counting channel, managers can use `/counting configure reward-role:@Role punishment-role:@Role` and confirm the preview. Either option can be used alone. Both rewards and punishments remove **all removable roles**, including unrelated/moderation roles, then add their configured destination role. A correct count triggers the reward; any counting mistake triggers punishment. Already holding the destination does not skip removal of other roles. There are no hard-coded channel or role IDs.
 
-Every user mistake triggers punishment when configured: wrong numbers, text/images/invalid format, counting twice against take-turn rules, lacking eligibility, and count-limit rejection. Bot/webhook posts, duplicate events, offline drops, inactive games, and processing failures do not trigger punishment. Reset policy may both reset the team run and punish the author. Accepted contribution credit is unaffected by role changes.
+Every user mistake triggers punishment when configured: wrong numbers, text/images/invalid format, counting twice against take-turn rules, lacking eligibility, and count-limit rejection. Bot/webhook posts, duplicate events, offline drops, inactive games, and processing failures do not trigger punishment. Wrong numbers, invalid formats, and turn violations by eligible members reset the count to 0. The offending message stays visible with ❌, and the bot replies tagging the author. Ineligible posts cannot reset the run. Accepted contribution credit is unaffected by role changes.
 
 Use `clear-reward:true` or `clear-punishment:true` to disable future actions; omitted options preserve settings. Soulbot warns immediately about unremovable role selections and refuses unmanageable effect destinations. Allowed-role setup/add can still proceed after a warning. @everyone, integration-managed roles, and roles Soulbot cannot manage are retained and reported. This feature does not edit channel overwrites or moderator sticky-role assignment records (which can restore roles on rejoin).
 
@@ -98,6 +98,6 @@ At first execution, each reward or punishment captures current roles (including 
 
 ### Discord smoke test
 
-Use a designated test member holding disposable counting and unrelated roles below Soulbot's highest role. Configure a reward and verify a correct number receives ✅, removes all removable existing roles, then adds the reward role. Repeat with a member who already holds the reward role; other removable roles must still be removed. Configure punishment, then separately test wrong numbers, text/attachments, consecutive turns when forbidden, and an ineligible member who can send: each should remove all removable roles and add punishment. Reassign test roles as needed between cases. Check immutable roles are retained with an accurate status exception. Confirm counts follow the existing mistake policy and contributor history survives. Verify disabled effects, configuration warnings, permission-loss retry/cancellation, and recovery after restart. Do not perform destructive smoke tests on ordinary members.
+Use a designated test member holding disposable counting and unrelated roles below Soulbot's highest role. Configure a reward and verify a correct number receives ✅, removes all removable existing roles, then adds the reward role. Repeat with a member who already holds the reward role; other removable roles must still be removed. Configure punishment, then separately test wrong numbers, text/attachments, consecutive turns when forbidden, and an ineligible member who can send: each should remove all removable roles and add punishment. Reassign test roles as needed between cases. Check immutable roles are retained with an accurate status exception. Confirm counts follow the reset rules and contributor history survives. Verify disabled effects, configuration warnings, permission-loss retry/cancellation, and recovery after restart. Do not perform destructive smoke tests on ordinary members.
 
 Reward replacement update: no schema migration or setup rerun is needed. Existing reward settings and unfinished reward actions use remove-then-add after this code is deployed. Completed rewards are not replayed. The same retained-role exceptions and durable retry protections apply to both effects.

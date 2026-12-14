@@ -47,14 +47,14 @@ test('setup has exactly one required role option; existing configure options and
     const json = command.data.toJSON();
     expect(json.default_member_permissions).toBeUndefined();
     expect(json.options.find(o => o.name === 'setup').options.map(o => [o.name, o.required])).toEqual([['role', true]]);
-    expect(json.options.find(o => o.name === 'configure').options.map(o => o.name)).toEqual(['channel', 'mistakes', 'consecutive', 'reward-role', 'punishment-role', 'clear-reward', 'clear-punishment']);
+    expect(json.options.find(o => o.name === 'configure').options.map(o => o.name)).toEqual(['channel', 'consecutive', 'reward-role', 'punishment-role', 'clear-reward', 'clear-punishment']);
 });
 test('current, rules, and status answer different questions without mutations', async () => {
     const current = interaction('current'); await command.execute(current);
     expect(text(current)).toContain('Last: **3** · Next: **4**');
     expect(text(current)).toContain('Another teammate must post **4**');
     const settings = interaction('settings'); await command.execute(settings);
-    expect(text(settings)).toContain('Wrong numbers keep progress');
+    expect(text(settings)).toContain('reset');
     const status = interaction('status'); await command.execute(status);
     expect(text(status)).toContain('Ready to count');
     expect(service.dao.manage).not.toHaveBeenCalled();
@@ -91,9 +91,9 @@ test('help discovers only readable channels and explains manager preparation wit
 test('setup previews the invoking channel and confirms fixed defaults once', async () => {
     let current;
     service.dao.get.mockImplementation(async () => current);
-    service.dao.manage.mockImplementation(async (_g, _c, _u, _a, options) => { current = { ...game, current_count: 0, record: 0 }; expect(options).toMatchObject({ roleId: 'r', policy: 'reject', consecutive: false, expected: null }); });
+    service.dao.manage.mockImplementation(async (_g, _c, _u, _a, options) => { current = { ...game, current_count: 0, record: 0 }; expect(options).toMatchObject({ roleId: 'r', consecutive: false, expected: null }); });
     const i = interaction('setup', true, { role: 'r' }); await command.execute(i);
-    expect(text(i)).toContain('Start counting in <#c>'); expect(text(i)).toContain('Wrong numbers keep progress');
+    expect(text(i)).toContain('Start counting in <#c>'); expect(text(i)).toContain('reset');
     expect(service.dao.manage).not.toHaveBeenCalled();
     const id = control(i, 'Start counting'); const component = click(i, id);
     await ui.handleComponent(component); await ui.handleComponent(click(i, id));

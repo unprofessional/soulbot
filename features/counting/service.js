@@ -1,6 +1,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { PermissionFlagsBits: P, Events } = require('discord.js');
+const { Events } = require('discord.js');
 const { pool } = require('../../store/db/pool.js');
 const { CountingDAO } = require('../../store/dao/counting.dao.js');
 const { shouldAcceptWork, registerDrainHandler } = require('../../app/lifecycle.js');
@@ -84,9 +84,17 @@ async function processMessage(message) {
         try {
             if (result.outcome === 'accepted') await message.react('✅');
             else {
-                await message.reply({ content: rejection(result) + (result.roleAction ? `\nPunishment queued: remove all removable roles, then add <@&${result.game.punishment_role_id}>.` : ''), allowedMentions: { parse: [], repliedUser: false } });
-                if (['format', 'ineligible', 'alternation', 'wrong', 'reset'].includes(result.outcome)) {
-                    if (message.channel.permissionsFor(message.guild.members.me)?.has(P.ManageMessages)) await message.delete();
+                const penalty = result.roleAction ? `\nPunishment queued: remove all removable roles, then add <@&${result.game.punishment_role_id}>.` : '';
+                const content = result.ruined
+                    ? `<@${message.author.id}> ruined the count. ${{ reset: 'Wrong number.', format: 'Post numbers only.', alternation: 'Take turns.' }[result.outcome]} Reset to **0**. Next: **1**.`
+                    : rejection(result);
+                const feedback = [message.reply({
+                    content: content + penalty,
+                    allowedMentions: { parse: [], users: result.ruined ? [message.author.id] : [], repliedUser: false },
+                })];
+                if (result.ruined || result.outcome === 'ineligible') feedback.push(message.react('❌'));
+                for (const delivery of await Promise.allSettled(feedback)) {
+                    if (delivery.status === 'rejected') console.error('[counting] Feedback failed; committed state retained:', delivery.reason.message);
                 }
             }
         } catch (error) { console.error('[counting] Feedback failed; committed state retained:', error.message); }
