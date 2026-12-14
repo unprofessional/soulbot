@@ -40,3 +40,19 @@ test('fallback unwraps a bracketed source URL with tracking parameters', async (
     await sendTwitterFallback(message, 'https://x.com/a/status/123');
     expect(webhook.send).toHaveBeenCalledWith(expect.objectContaining({ content: 'look https://fixupx.com/a/status/123 after' }));
 });
+
+test.each([
+    ['/video/1?a=NRfQr8-uVfbb-2LgmWE&s=46', false],
+    ['/photo/2?s=46', true],
+])('fallback replaces a status URL ending in %s without appending a duplicate', async (suffix, bracketed) => {
+    const { webhook, message } = fixture();
+    const original = 'https://x.com/factmatter2024/status/2131558258124952062';
+    const posted = original + suffix;
+    const other = 'https://x.com/other/status/2131558258124952063/video/1';
+    const unrelated = 'https://example.test/factmatter2024/status/2131558258124952062';
+    message.content = `look ${unrelated} ${bracketed ? `<${posted}>` : posted} after ${other}`;
+    await sendTwitterFallback(message, original);
+    expect(webhook.send).toHaveBeenCalledWith(expect.objectContaining({
+        content: `look ${unrelated} https://fixupx.com/factmatter2024/status/2131558258124952062 after ${other}`,
+    }));
+});

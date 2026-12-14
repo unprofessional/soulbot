@@ -4,7 +4,7 @@ const { TWITTER_RENDER_VERSION } = require('./render_version.js');
 const { toFixupx } = require('./fetch_metadata.js');
 const { readFile } = require('node:fs/promises');
 const { buildDisplayText } = require('./translation_service.js');
-const { collectMedia, stripQueryParams } = require('./utils.js');
+const { collectMedia, getXStatusId, stripQueryParams } = require('./utils.js');
 const { embedCommunityNote } = require('./canvas_utils.js');
 const { registerPendingRenderOwnership } = require('./render_ownership_registry.js');
 
@@ -309,10 +309,15 @@ const sendTwitterFallback = async (message, originalLink, communityNotes) => {
     await message.suppressEmbeds?.(true).catch(() => {});
     const fixupLink = toFixupx(originalLink);
     const source = message.content || originalLink;
+    const statusId = getXStatusId(originalLink);
     let replaced = false;
     const replacedContent = source.replace(/<?https?:\/\/[^\s<>]+>?/g, match => {
+        if (replaced) return match;
         const url = match.replace(/^<|>$/g, '');
-        if (!replaced && stripQueryParams(url) === stripQueryParams(originalLink)) {
+        const samePost = statusId
+            ? getXStatusId(url) === statusId
+            : stripQueryParams(url) === stripQueryParams(originalLink);
+        if (samePost) {
             replaced = true;
             return fixupLink;
         }
