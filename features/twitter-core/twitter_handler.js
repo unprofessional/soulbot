@@ -5,7 +5,7 @@ const { TWITTER_RENDER_VERSION } = require('./render_version.js');
 
 const { fetchMetadata, fetchQTMetadata, toFixupx } = require('./fetch_metadata.js');
 const { renderTwitterPost } = require('./render_twitter_post.js');
-const { stripQueryParams } = require('./utils.js');
+const { stripQueryParams, KNOWN_X_DOMAINS } = require('./utils.js');
 const { enrichMetadataWithTranslation } = require('./translation_service.js');
 const { sendWebhookProxyMsg, sendTwitterFallback } = require('./webhook_utils.js');
 const {
@@ -16,7 +16,6 @@ const {
 const { MediaDrainError } = require('../../app/media_work_registry.js');
 
 // Domains we consider "known" (for optional logging)
-const KNOWN_X_DOMAINS = ['twitter.com', 'x.com', 'fixupx.com', 'vxtwitter.com', 'fxtwitter.com'];
 
 // One global matcher to extract all status URLs from content
 const TW_STATUS_GLOBAL = /https?:\/\/([\w.-]+)\/\w+\/status\/(?<statusId>\d+)/gi;
