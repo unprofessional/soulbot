@@ -14,8 +14,8 @@ test('eligibility, attachments and lifecycle cannot reset a team', () => {
     expect(evaluate(game, { ...attempt, attachments: true }).outcome).toBe('format');
     for (const state of ['paused', 'suspended', 'retired']) expect(evaluate({ ...game, state }, attempt).outcome).toBe(state);
 });
-test('supports both mistake rules and the count limit', () => {
-    expect(evaluate(game, { ...attempt, content: '3' }).outcome).toBe('wrong');
+test('resets on wrong numbers under either legacy policy and respects the count limit', () => {
+    expect(evaluate(game, { ...attempt, content: '3' }).outcome).toBe('reset');
     expect(evaluate({ ...game, mistake_policy: 'reset' }, { ...attempt, content: '3' }).outcome).toBe('reset');
     expect(evaluate({ ...game, current_count: MAX_COUNT }, attempt).outcome).toBe('limit');
 });

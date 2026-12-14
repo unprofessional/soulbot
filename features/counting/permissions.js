@@ -5,7 +5,7 @@ async function liveAllowedRoles(guild, game) {
     return new Map(pairs.filter(([, role]) => role));
 }
 const REQUIRED = [[P.ViewChannel, 'View Channel'], [P.ReadMessageHistory, 'Read Message History'], [P.SendMessages, 'Send Messages']];
-const OPTIONAL = [[P.AddReactions, 'Add Reactions'], [P.ManageMessages, 'Manage Messages']];
+const OPTIONAL = [[P.AddReactions, 'Add Reactions']];
 function diagnostics(channel, guild) {
     const permissions = channel?.permissionsFor?.(guild.members.me);
     return {

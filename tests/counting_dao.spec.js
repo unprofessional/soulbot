@@ -112,7 +112,7 @@ describe('optional role actions', () => {
             reward_role_id: 'reward', punishment_role_id: 'punishment', ...overrides }] } : { rows: [], rowCount: 0 });
     }
     test.each([
-        ['accepted', '2', {}, true], ['wrong', '9', { mistake_policy: 'reject' }, true],
+        ['accepted', '2', {}, true], ['reset', '9', { mistake_policy: 'reject' }, true],
         ['reset', '9', {}, true], ['format', 'hello', {}, true],
         ['alternation', '2', { last_author_id: 'b' }, true],
         ['ineligible', '2', {}, false], ['limit', '2', { current_count: Number.MAX_SAFE_INTEGER }, true],
@@ -120,6 +120,7 @@ describe('optional role actions', () => {
         effects(changes);
         expect((await dao.submit('g', 'c', { ...attempt, content }, async () => ({ ...(await membership()), eligible }))).outcome).toBe(outcome);
         const insert = client.query.mock.calls.find(([sql]) => sql.includes('INSERT INTO counting_role_action'));
+        expect(client.query.mock.calls.some(([sql]) => sql.includes('SET current_count=0'))).toBe(['reset', 'format', 'alternation'].includes(outcome));
         expect(insert[1].slice(3, 8)).toEqual(['b', outcome === 'accepted' ? 'reward' : 'punishment', outcome === 'accepted' ? 'reward' : 'punishment', 'm', outcome]);
         expect(insert[1][8]).toEqual(['team', 'mod']);
         expect(client.query.mock.calls.at(-1)[0]).toBe('COMMIT');
