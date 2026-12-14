@@ -58,6 +58,18 @@ const removeTCOLink = (text) => {
     return filteredText;
 };
 
+const KNOWN_X_DOMAINS = ['twitter.com', 'x.com', 'fixupx.com', 'vxtwitter.com', 'fxtwitter.com'];
+
+function getXStatusId(link) {
+    try {
+        const url = new URL(link);
+        if (!['http:', 'https:'].includes(url.protocol) || !KNOWN_X_DOMAINS.includes(url.hostname)) return null;
+        return /^\/\w+\/status\/(\d+)(?:\/(?:video|photo)\/\d+)?\/?$/i.exec(url.pathname)?.[1] ?? null;
+    } catch {
+        return null;
+    }
+}
+
 const stripQueryParams = (url) => {
     try {
         const urlOrigin = new URL(url).origin;
@@ -377,6 +389,8 @@ module.exports = {
     getExtensionFromMediaUrl,
     removeTCOLink,
     stripQueryParams,
+    KNOWN_X_DOMAINS,
+    getXStatusId,
     randomNameGenerator,
     collectMedia,
     formatTwitterFooter,
