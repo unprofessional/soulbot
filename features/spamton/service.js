@@ -22,19 +22,24 @@ async function inspect(message, links) {
             INSERT INTO spamton_message (message_id) VALUES ($4)
             ON CONFLICT DO NOTHING RETURNING message_id
         )
-        INSERT INTO spamton_media AS saved (guild_id, channel_id, user_id, fingerprint, original_message_id)
+        INSERT INTO spamton_server_media AS saved (guild_id, channel_id, user_id, fingerprint, original_message_id)
         SELECT $1, $2, $3, fingerprint, receipt.message_id
         FROM receipt CROSS JOIN unnest($5::text[]) AS media(fingerprint)
-        ON CONFLICT (guild_id, channel_id, user_id, fingerprint)
+        ON CONFLICT (guild_id, user_id, fingerprint)
         DO UPDATE SET times = saved.times + 1
-        RETURNING fingerprint, original_message_id, times
+        RETURNING fingerprint, channel_id, original_message_id, times
     `, [message.guildId, message.channelId, message.author.id, message.id, [...media.keys()]]);
 
     // Leave mixed posts intact so we do not delete new or unchecked media.
     if (uncheckedAttachment || rows.length !== media.size || rows.some(row => Number(row.times) === 1) ||
         message.stickers?.size || message.poll || !message.deletable || !shouldAcceptWork()) return false;
-    const notices = rows.map(row =>
-        `This user posted the same ${media.get(row.fingerprint)} ${row.times} times now. Last: https://discord.com/channels/${message.guildId}/${message.channelId}/${row.original_message_id}`);
+    const notices = rows.map(row => {
+        const notice = `This user posted the same ${media.get(row.fingerprint)} ${row.times} times now.`;
+        // Readers here may lack access to the original channel or thread.
+        return row.channel_id === message.channelId
+            ? `${notice} Last: https://discord.com/channels/${message.guildId}/${row.channel_id}/${row.original_message_id}`
+            : notice;
+    });
     let caption = message.content;
     for (const link of links) caption = caption.replaceAll(link.source, '');
     const content = [caption.trim(), ...notices].filter(Boolean).join('\n');
@@ -51,7 +56,7 @@ async function handleSpamton(message) {
     const links = directMediaLinks(message.content);
     if ((!links.length && !message.attachments.size) || pending.size >= MAX_PENDING) return false;
 
-    const key = `${message.channelId}:${message.author.id}`;
+    const key = `${message.guildId}:${message.author.id}`;
     const work = (queues.get(key) || Promise.resolve()).then(() => inspect(message, links)).catch(error => {
         console.error('[spamton] Media check failed:', error.code || error.name);
         return false;

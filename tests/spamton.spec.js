@@ -18,19 +18,21 @@ test('same attachment bytes hash identically and arbitrary attachment hosts are 
     expect(fetchMedia).toHaveBeenCalledTimes(2);
 });
 
-test('a repeated media link produces the proxy notice pointing to the original', async () => {
-    const message = {
-        guildId: '1', channelId: '2', id: '4', author: { id: '5' },
-        member: { roles: { cache: [{ name: 'spamton' }] } },
-        content: 'https://example.test/movie.MP4?file=1', attachments: new Map(), deletable: true,
-    };
-    pool.query.mockImplementation(async (_sql, args) => ({
-        rows: [{ fingerprint: args[4][0], original_message_id: '3', times: '2' }],
-    }));
-    expect(await handleSpamton(message)).toBe(true);
-    expect(sendWebhookReplacementMsg).toHaveBeenCalledWith(message,
-        'This user posted the same video 2 times now. Last: https://discord.com/channels/1/2/3',
-        [], expect.objectContaining({ isolated: true }));
-    expect(await handleSpamton({ ...message, member: null })).toBe(false);
-    expect(pool.query).toHaveBeenCalledTimes(1);
-});
+test.each([['2', ' Last: https://discord.com/channels/1/2/3'], ['8', '']])(
+    'a server duplicate from channel %s includes the original link only in the same channel', async (originalChannel, link) => {
+        const message = {
+            guildId: '1', channelId: '2', id: '4', author: { id: '5' },
+            member: { roles: { cache: [{ name: 'spamton' }] } },
+            content: 'https://example.test/movie.MP4?file=1', attachments: new Map(), deletable: true,
+        };
+        pool.query.mockImplementation(async (sql, args) => {
+            expect(sql).toContain('ON CONFLICT (guild_id, user_id, fingerprint)');
+            return { rows: [{ fingerprint: args[4][0], channel_id: originalChannel, original_message_id: '3', times: '2' }] };
+        });
+        expect(await handleSpamton(message)).toBe(true);
+        expect(sendWebhookReplacementMsg).toHaveBeenCalledWith(message,
+            `This user posted the same video 2 times now.${link}`,
+            [], expect.objectContaining({ isolated: true }));
+        expect(await handleSpamton({ ...message, member: null })).toBe(false);
+        expect(pool.query).toHaveBeenCalledTimes(1);
+    });
