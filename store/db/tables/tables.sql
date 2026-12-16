@@ -167,3 +167,25 @@ CREATE TABLE IF NOT EXISTS spamton_media (
     times BIGINT NOT NULL DEFAULT 1,
     PRIMARY KEY (guild_id, channel_id, user_id, fingerprint)
 );
+
+CREATE TABLE IF NOT EXISTS spamton_server_media (
+    guild_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    original_message_id TEXT NOT NULL,
+    times BIGINT NOT NULL DEFAULT 1,
+    PRIMARY KEY (guild_id, user_id, fingerprint)
+);
+
+-- Preserve each server total and the oldest original (Discord snowflakes are decimal IDs).
+WITH legacy AS (
+    SELECT DISTINCT ON (guild_id, user_id, fingerprint)
+        guild_id, user_id, fingerprint, channel_id, original_message_id,
+        SUM(times) OVER (PARTITION BY guild_id, user_id, fingerprint) AS times
+    FROM spamton_media
+    ORDER BY guild_id, user_id, fingerprint, length(original_message_id), original_message_id
+)
+INSERT INTO spamton_server_media (guild_id, user_id, fingerprint, channel_id, original_message_id, times)
+SELECT guild_id, user_id, fingerprint, channel_id, original_message_id, times FROM legacy
+ON CONFLICT (guild_id, user_id, fingerprint) DO NOTHING;
