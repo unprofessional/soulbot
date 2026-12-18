@@ -19,7 +19,7 @@ afterEach(() => { process.env = { ...originalEnv }; global.fetch = originalFetch
 test('routes arbitrary language translation through ChatGPT without waking Ollama', async () => {
     generateText.mockResolvedValue('Bonjour le monde');
     await expect(translateText({ text: 'Hello world', sourceLanguage: 'en', targetLanguage: 'fr', log: jest.fn() })).resolves.toBe('Bonjour le monde');
-    expect(generateText).toHaveBeenCalledWith(expect.stringContaining('English (en) to French (fr)'), 'translation');
+    expect(generateText).toHaveBeenCalledWith('Hello world', 'translation', { instructions: expect.stringContaining('English (en) to French (fr)') });
     expect(global.fetch).not.toHaveBeenCalled();
     expect(isGeneralLlmInferenceEnabled('translation')).toBe(true);
     expect(isGeneralLlmInferenceEnabled()).toBe(false);

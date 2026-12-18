@@ -139,7 +139,8 @@ describe('translation_service', () => {
         });
 
         expect(prompt).toContain('You are a professional German (de) to English (en) translator.');
-        expect(prompt).toContain('Please translate the following German text into English:');
+        expect(prompt).toContain('Infer the actual source language from the text itself and translate into English (en).');
+        expect(prompt).toContain('return the original text verbatim');
         expect(prompt).toContain('\n\n\nGuten Morgen, wie geht es Ihnen?');
     });
 
@@ -523,4 +524,67 @@ describe('translation_service', () => {
         expect(global.fetch).not.toHaveBeenCalled();
         expect(metadata.translatedText).toBe('A local live show in China.');
     });
+});
+
+test.each([
+    'The source text you provided is already in English, not Spanish. It appears to be a mix of English phrases and a rhythmic chant. There is no Spanish text to translate here.',
+    'Hey white man Buy me alcohol heya hoya heya hoya heya hoya',
+])('model fallback leaves the original visible for already-English input (%s)', async output => {
+    const previous = process.env.MODEL_SERVICE_ENABLED;
+    process.env.MODEL_SERVICE_ENABLED = 'true';
+    const previousFetch = global.fetch;
+    try {
+        const { enrichMetadataWithTranslation, buildDisplayText } = loadServiceWithEnv();
+        const metadata = { lang: 'es', text: 'Hey white man Buy me alcohol heya hoya heya hoya heya hoya' };
+        global.fetch = jest.fn().mockResolvedValue({
+            ok: true, json: async () => ({ choices: [{ message: { content: output } }] }),
+        });
+        await enrichMetadataWithTranslation(metadata, jest.fn());
+        expect(global.fetch).toHaveBeenCalledTimes(1);
+        const body = JSON.parse(global.fetch.mock.calls[0][1].body);
+        expect(body.messages[0]).toMatchObject({ role: 'system', content: expect.stringContaining('return the original text verbatim') });
+        expect(body.messages[1]).toEqual({ role: 'user', content: metadata.text });
+        expect(buildDisplayText(metadata)).toBe(metadata.text);
+        expect(metadata.translation).toBeUndefined();
+        metadata.translation = { provider: 'model-service-missing-api', text: output };
+        expect(buildDisplayText(metadata)).toBe(metadata.text);
+    } finally {
+        global.fetch = previousFetch;
+        if (previous === undefined) delete process.env.MODEL_SERVICE_ENABLED;
+        else process.env.MODEL_SERVICE_ENABLED = previous;
+    }
+});
+
+test.each([null, { text: 'A needless English paraphrase.' }])('clearly English X posts with a wrong language label skip inference and translation display', async translation => {
+    const { enrichMetadataWithTranslation, buildDisplayText, shouldInferMissingApiTranslation } = loadServiceWithEnv();
+    const metadata = {
+        lang: 'es', translation,
+        text: 'This is a perfectly normal English sentence about going to the store tomorrow.',
+    };
+    const previousFetch = global.fetch;
+    global.fetch = jest.fn();
+    try {
+        expect(shouldInferMissingApiTranslation(metadata)).toBe(false);
+        await enrichMetadataWithTranslation(metadata, jest.fn());
+        expect(global.fetch).not.toHaveBeenCalled();
+        expect(buildDisplayText(metadata)).toBe(metadata.text);
+    } finally {
+        global.fetch = previousFetch;
+    }
+});
+
+test.each([
+    'Un tribunal dicta sentencia sobre un asesinato durante uno de sus primeros dias de trabajo.',
+    'I will meet you at the park tomorrow. Gracias por todo.',
+    'I will meet you at the park tomorrow. 明日会いましょう。',
+])('foreign or mixed-language posts remain eligible for inference (%s)', text => {
+    const { shouldInferMissingApiTranslation } = loadServiceWithEnv();
+    expect(shouldInferMissingApiTranslation({ lang: 'es', text })).toBe(true);
+});
+
+test('identical API translation is hidden even when the source language is ambiguous', async () => {
+    const { buildDisplayText, enrichMetadataWithTranslation } = loadServiceWithEnv();
+    const metadata = { lang: 'es', text: 'God bless our troops', translation: { text: 'God bless  our troops' } };
+    await enrichMetadataWithTranslation(metadata, jest.fn());
+    expect(buildDisplayText(metadata)).toBe(metadata.text);
 });
