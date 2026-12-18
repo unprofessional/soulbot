@@ -554,3 +554,37 @@ test.each([
         else process.env.MODEL_SERVICE_ENABLED = previous;
     }
 });
+
+test.each([null, { text: 'A needless English paraphrase.' }])('clearly English X posts with a wrong language label skip inference and translation display', async translation => {
+    const { enrichMetadataWithTranslation, buildDisplayText, shouldInferMissingApiTranslation } = loadServiceWithEnv();
+    const metadata = {
+        lang: 'es', translation,
+        text: 'This is a perfectly normal English sentence about going to the store tomorrow.',
+    };
+    const previousFetch = global.fetch;
+    global.fetch = jest.fn();
+    try {
+        expect(shouldInferMissingApiTranslation(metadata)).toBe(false);
+        await enrichMetadataWithTranslation(metadata, jest.fn());
+        expect(global.fetch).not.toHaveBeenCalled();
+        expect(buildDisplayText(metadata)).toBe(metadata.text);
+    } finally {
+        global.fetch = previousFetch;
+    }
+});
+
+test.each([
+    'Un tribunal dicta sentencia sobre un asesinato durante uno de sus primeros dias de trabajo.',
+    'I will meet you at the park tomorrow. Gracias por todo.',
+    'I will meet you at the park tomorrow. 明日会いましょう。',
+])('foreign or mixed-language posts remain eligible for inference (%s)', text => {
+    const { shouldInferMissingApiTranslation } = loadServiceWithEnv();
+    expect(shouldInferMissingApiTranslation({ lang: 'es', text })).toBe(true);
+});
+
+test('identical API translation is hidden even when the source language is ambiguous', async () => {
+    const { buildDisplayText, enrichMetadataWithTranslation } = loadServiceWithEnv();
+    const metadata = { lang: 'es', text: 'God bless our troops', translation: { text: 'God bless  our troops' } };
+    await enrichMetadataWithTranslation(metadata, jest.fn());
+    expect(buildDisplayText(metadata)).toBe(metadata.text);
+});

@@ -1,3 +1,4 @@
+const LanguageDetect = require('languagedetect');
 const {
     ollamaGenerateEndpoint,
     ollamaHost,
@@ -179,6 +180,33 @@ function getSourceText(metadata) {
     );
 }
 
+const languageDetector = new LanguageDetect();
+const sentenceSegmenter = new Intl.Segmenter('en', { granularity: 'sentence' });
+
+// Only bypass inference for strong English signals. Short, mixed or ambiguous
+// posts fall through to the translator's language inference and no-op rules.
+function isClearlyEnglish(text) {
+    const sample = text.replace(/(?:^|\s)[@#][\p{L}\p{N}_]+/gu, ' ').trim();
+    if ((sample.match(WORD_RE) || []).length < 7 ||
+        /[\p{L}&&[^\p{Script=Latin}]]/v.test(sample)) return false;
+
+    const [first, second] = languageDetector.detect(sample, 2);
+    if (first?.[0] !== 'english' || first[1] < 0.30 || first[1] - (second?.[1] || 0) < 0.045) return false;
+    for (const { segment } of sentenceSegmenter.segment(sample)) {
+        if ((segment.match(WORD_RE) || []).length < 3) continue;
+        const [best, runnerUp] = languageDetector.detect(segment, 2);
+        if (best && best[0] !== 'english' && best[1] >= 0.25 && best[1] - (runnerUp?.[1] || 0) >= 0.04) return false;
+    }
+    return true;
+}
+
+function isRedundantTranslation(metadata, translation) {
+    const source = getSourceText(metadata);
+    const comparable = text => normalizeWhitespace(text).replace(/\s+/g, ' ');
+    return isClearlyEnglish(source) || Boolean(translation?.text &&
+        comparable(translation.text) === comparable(source));
+}
+
 function isLikelyTranslationFailure(text) {
     const normalized = normalizeWhitespace(text).toLowerCase();
     if (!normalized) return true;
@@ -207,12 +235,13 @@ function shouldTranslateMetadata(metadata) {
     if (!metadata || metadata.error) return false;
     const text = getSourceText(metadata);
     if (!text) return false;
-    return Boolean(getApiTranslation(metadata));
+    const translation = getApiTranslation(metadata);
+    return Boolean(translation && !isRedundantTranslation(metadata, translation));
 }
 
 function hasMissingApiTranslation(metadata) {
     if (!metadata || metadata.error) return false;
-    if (getApiTranslation(metadata)) return false;
+    if (getApiTranslation(metadata) || isClearlyEnglish(getSourceText(metadata))) return false;
     if (!getSourceText(metadata)) return false;
     if (!metadata.lang || isEnglishLanguage(metadata.lang)) return false;
     if (isNonTranslatableLanguage(metadata.lang)) return false;
@@ -460,12 +489,12 @@ function getApiTranslation(metadata) {
 
 function getDisplayTranslation(metadata) {
     const apiTranslation = getApiTranslation(metadata);
-    if (apiTranslation) return apiTranslation;
+    if (apiTranslation) return isRedundantTranslation(metadata, apiTranslation) ? null : apiTranslation;
 
     const generatedTranslation = normalizeTranslation(metadata?.translation, metadata?.lang);
     if ([MISSING_API_FALLBACK_PROVIDER, MODEL_SERVICE_FALLBACK_PROVIDER, CHATGPT_FALLBACK_PROVIDER].includes(generatedTranslation?.provider)) {
         if (isLikelyTranslationFailure(generatedTranslation.text) ||
-            normalizeWhitespace(generatedTranslation.text) === getSourceText(metadata)) return null;
+            isRedundantTranslation(metadata, generatedTranslation)) return null;
         return generatedTranslation;
     }
 
@@ -506,6 +535,7 @@ async function improveEnglishText({ text, log = console.log }) {
 }
 
 async function enrichMetadataWithTranslation(metadata, log = console.log) {
+    if (isClearlyEnglish(getSourceText(metadata))) return metadata;
     // Reuse previous generated translations without spending another inference call.
     const existing = getDisplayTranslation(metadata);
     if (existing && [MISSING_API_FALLBACK_PROVIDER, MODEL_SERVICE_FALLBACK_PROVIDER, CHATGPT_FALLBACK_PROVIDER].includes(existing.provider)) {
@@ -552,6 +582,7 @@ async function enrichMetadataWithTranslation(metadata, log = console.log) {
         return metadata;
     }
 
+    if (isRedundantTranslation(metadata, translation)) return metadata;
     metadata.translation = translation;
     metadata.translatedText = translation.text;
     log?.(`[translation] applied API translation for tweet ${metadata?.tweetID || 'unknown'}`);
