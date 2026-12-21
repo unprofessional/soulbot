@@ -214,7 +214,7 @@ test('effect configuration previews whole-role replacement for rewards and punis
     i.guild.members.me.permissions = { has: () => true };
     i.guild.members.me.roles = { highest: { position: 10 } };
     await command.execute(i);
-    expect(text(i)).toContain('Reward: correct count removes ALL removable roles, then adds <@&new-role>');
+    expect(text(i)).toContain('Reward: correct count removes ALL removable roles except sticky roles, then adds <@&new-role>');
     expect(text(i)).toContain('Punishment: any counting mistake removes ALL removable roles');
     expect(text(i)).not.toContain('keep existing roles');
     const confirm = i.editReply.mock.calls.at(-1)[0].components[0].toJSON().components[0];
@@ -260,7 +260,7 @@ test('reward-only configuration warns about removing all roles and uses a danger
     const role = await i.guild.roles.fetch('new-role'); Object.assign(role, { guild: i.guild, position: 1 });
     i.guild.members.me.permissions = { has: () => true }; i.guild.members.me.roles = { highest: { position: 10 } };
     await command.execute(i);
-    expect(text(i)).toContain('correct count removes ALL removable roles, then adds <@&new-role>');
+    expect(text(i)).toContain('correct count removes ALL removable roles except sticky roles, then adds <@&new-role>');
     expect(text(i)).not.toContain('keep existing roles');
     expect(i.editReply.mock.calls.at(-1)[0].components[0].toJSON().components[0].style).toBe(4);
     expect(service.dao.manage).not.toHaveBeenCalled();

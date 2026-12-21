@@ -171,3 +171,21 @@ test.each([
     expect([...member.roles.cache.keys()]).toEqual(['destination']);
     expect(member.roles.add).toHaveBeenCalledWith('destination', expect.stringContaining(`Counting ${kind}`));
 });
+
+test.each(['reward', 'punishment'])('%s retains assigned sticky roles and restores missing assignments', async kind => {
+    const { worker, action, member, guild, db, roles } = fixture();
+    action.kind = kind;
+    member.guild = guild;
+    member.user.id = 'u';
+    const originalQuery = db.query.getMockImplementation();
+    db.query.mockImplementation(async (...args) => args[0].includes('FROM member_sticky_role')
+        ? { rows: [{ role_id: 'mod' }, { role_id: 'later' }] }
+        : originalQuery(...args));
+    await worker.apply(action, db);
+    expect(member.roles.remove.mock.calls.map(call => call[0])).not.toContain('mod');
+    expect(member.roles.cache.has('mod')).toBe(true);
+    expect(member.roles.cache.has('later')).toBe(true);
+    expect(member.roles.cache.has('destination')).toBe(true);
+    expect(member.roles.cache.has('team')).toBe(false);
+    expect(member.roles.cache.get('mod')).toBe(roles.get('mod'));
+});

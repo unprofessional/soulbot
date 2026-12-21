@@ -49,20 +49,35 @@ async function getStickyRoleIds(guildId, memberId) {
     return stickyRoleDAO.getAssignments(String(guildId), String(memberId));
 }
 
-async function restoreStickyRoles(guildMember) {
+async function restoreStickyRoles(guildMember, assignedRoleIds) {
     if (guildMember.user.bot) return [];
 
     const guild = guildMember.guild;
-    const roleIds = await getStickyRoleIds(guild.id, guildMember.user.id);
+    const roleIds = assignedRoleIds ?? await getStickyRoleIds(guild.id, guildMember.user.id);
     const restorableRoleIds = roleIds.filter((roleId) => {
         const role = guild.roles.cache.get(roleId);
-        return isRoleManageableByBot(role, guild);
+        return !guildMember.roles.cache.has(roleId) && isRoleManageableByBot(role, guild);
     });
 
-    if (restorableRoleIds.length > 0) {
-        await guildMember.roles.add(restorableRoleIds, 'Restoring moderator-assigned sticky roles');
+    // Single-role PUTs preserve roles added concurrently by other features.
+    for (const roleId of restorableRoleIds) {
+        await guildMember.roles.add(roleId, 'Restoring moderator-assigned sticky roles');
     }
     return restorableRoleIds;
+}
+
+async function restoreStickyRolesAfterUpdate(oldMember, newMember) {
+    if (newMember.user.bot) return [];
+    const before = oldMember.roles.cache;
+    const after = newMember.roles.cache;
+    if (before.size === after.size && [...before.keys()].every(id => after.has(id))) return [];
+
+    const assigned = await getStickyRoleIds(newMember.guild.id, newMember.user.id);
+    if (assigned.every(id => after.has(id))) return [];
+
+    // Gateway events may be queued behind later role updates. Use current membership.
+    const member = await newMember.guild.members.fetch({ user: newMember.user.id, force: true });
+    return restoreStickyRoles(member);
 }
 
 module.exports = {
@@ -71,5 +86,6 @@ module.exports = {
     isRoleManageableByBot,
     removeStickyRole,
     restoreStickyRoles,
+    restoreStickyRolesAfterUpdate,
     roleBelongsToGuild,
 };
