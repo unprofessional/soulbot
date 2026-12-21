@@ -84,7 +84,7 @@ async function processMessage(message) {
         try {
             if (result.outcome === 'accepted') await message.react('✅');
             else {
-                const penalty = result.roleAction ? `\nPunishment queued: remove all removable roles, then add <@&${result.game.punishment_role_id}>.` : '';
+                const penalty = result.roleAction ? `\nPunishment queued: remove all removable roles except sticky roles, then add <@&${result.game.punishment_role_id}>.` : '';
                 const content = result.ruined
                     ? `<@${message.author.id}> ruined the count. ${{ reset: 'Wrong number.', format: 'Post numbers only.', alternation: 'Take turns.' }[result.outcome]} Reset to **0**. Next: **1**.`
                     : rejection(result);
