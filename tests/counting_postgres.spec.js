@@ -11,6 +11,9 @@ suite('counting PostgreSQL integration (disposable database)', () => {
         pool = new Pool({ connectionString: process.env.COUNTING_TEST_DATABASE_URL });
         dao = new CountingDAO(pool);
         await pool.query('DROP TABLE IF EXISTS counting_role_action, counting_allowed_role, counting_event, counting_game CASCADE');
+        const roleSchema = fs.readFileSync(require.resolve('../store/db/tables/tables.sql'), 'utf8')
+            .match(/CREATE TABLE IF NOT EXISTS member_sticky_role \([\s\S]+?\);/)[0];
+        await pool.query(roleSchema);
         const schema = fs.readFileSync(require.resolve('../store/db/tables/counting.sql'), 'utf8');
         await pool.query(schema);
         await pool.query(schema); // migration is repeatable

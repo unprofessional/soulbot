@@ -18,6 +18,7 @@ const {
     assignStickyRole,
     isRoleManageableByBot,
     restoreStickyRoles,
+    restoreStickyRolesAfterUpdate,
 } = require('../store/sticky_roles.js');
 
 function buildGuild() {
@@ -103,8 +104,35 @@ describe('member-specific sticky roles', () => {
 
         await expect(restoreStickyRoles(member)).resolves.toEqual(['role-good']);
         expect(member.roles.add).toHaveBeenCalledWith(
-            ['role-good'], 'Restoring moderator-assigned sticky roles'
+            'role-good', 'Restoring moderator-assigned sticky roles'
         );
         expect(mockRemoveAssignment).not.toHaveBeenCalled();
     });
+});
+
+test('a role update restores missing sticky roles without overwriting other roles', async () => {
+    const guild = buildGuild();
+    guild.roles.cache.set('sticky', buildRole(guild, { id: 'sticky' }));
+    const before = buildMember(guild, ['sticky', 'old']);
+    const after = buildMember(guild, ['new']);
+    guild.members.fetch = jest.fn(async () => after);
+    mockGetAssignments.mockResolvedValue(['sticky']);
+    await expect(restoreStickyRolesAfterUpdate(before, after)).resolves.toEqual(['sticky']);
+    expect(guild.members.fetch).toHaveBeenCalledWith({ user: 'user-1', force: true });
+    expect(after.roles.add).toHaveBeenCalledWith('sticky', expect.stringContaining('Restoring'));
+    mockGetAssignments.mockResolvedValue([]);
+    await expect(restoreStickyRolesAfterUpdate(before, after)).resolves.toEqual([]);
+    expect(after.roles.add).toHaveBeenCalledTimes(1);
+});
+
+test('nickname-only updates and already-present sticky roles do not send role writes', async () => {
+    const guild = buildGuild();
+    const before = buildMember(guild, ['sticky']);
+    const after = buildMember(guild, ['sticky']);
+    mockGetAssignments.mockResolvedValue(['sticky']);
+    await expect(restoreStickyRolesAfterUpdate(before, after)).resolves.toEqual([]);
+    expect(after.roles.add).not.toHaveBeenCalled();
+    const added = buildMember(guild, ['sticky', 'new']);
+    await expect(restoreStickyRolesAfterUpdate(before, added)).resolves.toEqual([]);
+    expect(added.roles.add).not.toHaveBeenCalled();
 });

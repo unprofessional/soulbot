@@ -77,7 +77,7 @@ With an explicitly designated test member, verify: correct count removes all rem
 
 `/counting retry-effects` previews and confirms retrying failed actions in the selected channel after permissions are fixed. `/counting cancel-effects` previews and confirms cancelling failed actions that cannot be completed (such as a deleted destination). Cancellation does not restore roles already removed. Pending actions keep their original intent even when a setting is cleared. Failed actions block later actions for the same member across channels until retried or cancelled; other members continue.
 
-Existing moderator sticky-role assignments are separate configuration and are not deleted by counting rewards or punishments. Their existing rejoin restoration behavior remains; this feature removes current Discord roles, not permanent assignment records.
+Moderator sticky-role assignments take precedence over counting rewards and punishments. Assigned sticky roles are excluded from removal, and missing manageable sticky roles are restored after counting effects, membership role changes, or rejoin. Remove the sticky assignment before permanently removing the role.
 
 ## Launch examples, not application defaults
 

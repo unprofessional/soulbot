@@ -28,8 +28,8 @@ for (const [action, description] of Object.entries(descriptions)) {
         if (action === 'top') sub.addStringOption(o => o.setName('scope').setDescription('Default: all accepted contributions for the current team history.').addChoices({ name: 'All team history (survives ordinary resets)', value: 'lifetime' }, { name: 'Since the last restart at 1 (current run)', value: 'run' }));
         if (action === 'configure') {
             sub.addBooleanOption(o => o.setName('consecutive').setDescription('True: allow consecutive turns. False: teammates take turns.'));
-            sub.addRoleOption(o => o.setName('reward-role').setDescription('Correct count: remove ALL removable roles, then add this role.'));
-            sub.addRoleOption(o => o.setName('punishment-role').setDescription('Any counting mistake: remove ALL removable roles, then add this role.'));
+            sub.addRoleOption(o => o.setName('reward-role').setDescription('Correct count: remove ALL removable roles except sticky roles, then add this role.'));
+            sub.addRoleOption(o => o.setName('punishment-role').setDescription('Any counting mistake: remove ALL removable roles except sticky roles, then add this role.'));
             sub.addBooleanOption(o => o.setName('clear-reward').setDescription('True: disable rewards here. Omitted options preserve settings.'));
             sub.addBooleanOption(o => o.setName('clear-punishment').setDescription('True: disable punishments here. Already queued actions still run.'));
         }

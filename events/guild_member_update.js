@@ -6,10 +6,17 @@ const {
     getMemberRecord,
     nickNameIsAlreadySet,
 } = require('../store/members.js');
+const { restoreStickyRolesAfterUpdate } = require('../store/sticky_roles.js');
 const { guildIsSupported } = require('../store/guilds.js');
 
 const initializeGuildMemberUpdate = (client) => {
     client.on(Events.GuildMemberUpdate, async (oldMember, newMember) => {
+        try {
+            await restoreStickyRolesAfterUpdate(oldMember, newMember);
+        } catch (error) {
+            console.error('[sticky-roles] Failed to restore roles after member update:', error);
+        }
+
         const guildId = oldMember.guild.id;
 
         // Hard-coded channel for logging (dev server #general)

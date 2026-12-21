@@ -1,5 +1,6 @@
 const { PermissionFlagsBits: P } = require('discord.js');
-const { isRoleManageableByBot } = require('../../store/sticky_roles.js');
+const StickyRoleDAO = require('../../store/dao/sticky_role.dao.js');
+const { isRoleManageableByBot, restoreStickyRoles } = require('../../store/sticky_roles.js');
 
 function removalProblem(role, guild) {
     if (!role || (role.guild?.id || role.guildId) !== guild.id) return 'role is missing or belongs to another server';
@@ -119,6 +120,8 @@ class RoleEffects {
         const problem = removalProblem(destination, guild);
         if (problem) throw new Error(`Destination role unavailable: ${problem}`);
         const reason = `Counting ${action.kind} in channel ${action.channel_id} (${action.outcome}; message ${action.trigger_message_id})`;
+        const stickyDAO = new StickyRoleDAO(db);
+        const sticky = new Set(await stickyDAO.getAssignments(action.guild_id, action.member_id));
         const captured = action.planned ? action.role_ids : [...member.roles.cache.keys()].filter(id => id !== guild.id);
         // Strip other roles first: a later refusal must not strand an already-held destination.
         // Normalize old frozen plans too, without expanding their role set or resetting progress.
@@ -130,6 +133,11 @@ class RoleEffects {
         }
         for (const id of action.role_ids) {
             if (action.progress[id] === 'done') continue;
+            if (sticky.has(id)) {
+                action.progress[id] = 'done';
+                await this.checkpoint(action, db);
+                continue;
+            }
             if (!member.roles.cache.has(id)) { action.progress[id] = 'done'; await this.checkpoint(action, db); continue; }
             const role = guild.roles.cache.get(id);
             const cannotRemove = removalProblem(role, guild);
@@ -157,6 +165,10 @@ class RoleEffects {
         }
         // Always ensure-add: the destination may have been held and removed above.
         await member.roles.add(action.to_role_id, reason);
+        if (sticky.size) {
+            const current = await guild.members.fetch({ user: action.member_id, force: true });
+            await restoreStickyRoles(current, await stickyDAO.getAssignments(action.guild_id, action.member_id));
+        }
     }
 }
 module.exports = { RoleEffects, removalProblem, validateEffects };
