@@ -6,7 +6,7 @@ Use `/counting help` in any server channel. Members get their readable teams, wh
 
 1. Each counting channel is a team. Choose existing roles such as squad and mod, or create/assign roles in Discord. At least two humans across the allowed roles are needed for default take-turn play.
 2. Prepare a dedicated normal text channel for each team. Grant participating roles View Channel, Read Message History, and Send Messages. Configure team-only access yourself if desired; other overrides can grant access. Test as ordinary members, since owners/administrators bypass restrictions.
-3. Give Soulbot those same three channel permissions. Add Reactions enables ✅ and ❌. Soulbot does not assign roles or edit permissions.
+3. Give Soulbot those same three channel permissions. Add Reactions enables ✅ and ❌. Give Soulbot Moderate Members and a role above the members it needs to time out. Setup itself does not assign roles or edit channel permissions.
 4. **Enter the target channel** and run `/counting setup role:@RedTeam`, selecting the real role in the option picker. Role is the only setup option. Review the defaults and confirm Start counting within two minutes. For more eligible roles, run `/counting role-add role:@mod` in that same channel and confirm. Repeat for up to ten roles total. Another channel may allow the same roles.
 5. Check `/counting status`, check ordinary-member access, and explicitly choose Post channel guide. One teammate posts 1 and a different teammate posts 2. Use `/counting leaderboard` to compare teams.
 
@@ -16,15 +16,16 @@ Defaults: start at 1; teammates take turns; eligible members’ counting mistake
 
 - `/counting current`: saved last/next number and whether it is your turn.
 - `/counting settings`: this channel's actual rules, including what mistakes do.
+- `/counting ruins [member]`: lifetime ruined-count total across the server, the next penalty, and the latest recorded timeout status. Members can see their own tally; checking another member requires Manage Server.
 - `/counting status`: whether it is working. Managers also see named missing permissions and repair steps; bot readiness does not verify member access/team isolation.
 - `/counting leaderboard [page]`: non-retired teams ranked by current count, with best counts and readable game state.
 - `/counting top [channel] [scope] [page]`: accepted contributions for the current team history (default `lifetime`) or since the last restart at 1 (`run`). A bot restart does not restart a run.
 
 Read views are private and have navigation buttons; commands still work without buttons. Choose an optional channel on read/management commands to inspect another readable game. Setup always uses the invoking channel. Buttons expire after two minutes or a bot restart; reopen help/the command to get fresh controls.
 
-Only canonical positive decimal integers through 9007199254740991 count (surrounding whitespace is allowed). Text, images, expressions, bots, and webhooks do not count. Bad formatting, missing team membership, and consecutive turns never reset progress. Edited/deleted accepted messages keep their recorded contribution; visible restoration is not implemented yet. A member holding any one allowed role can play for that channel. Multiple matching roles never grant extra credit or turns.
+Only canonical positive decimal integers through 9007199254740991 count (surrounding whitespace is allowed). Text, images, expressions, bots, and webhooks do not count. Wrong numbers, bad formatting (including attachments), and forbidden consecutive turns by eligible members reset progress to 0, even when the previous count was 0. Missing team membership and count-limit rejection do not reset progress. Ruining posts remain visible with ❌; Soulbot tags the offender and explains their lifetime tally and timeout consequences. Edited/deleted accepted messages keep their recorded contribution; visible restoration is not implemented yet. A member holding any one allowed role can play for that channel. Multiple matching roles never grant extra credit or turns.
 
-Rankings use 10 entries per page and shared competition places (1, 1, 3). Equal totals have stable ID ordering; results are live, so progress can move entries between requests. Only channels with View Channel and Read Message History participate in your results, including ranks/page totals. Role, member, and channel permissions are refreshed on reads and button actions. Unavailable contributors keep their totals and display an ID label. Mentions never ping anyone.
+Rankings use 10 entries per page and shared competition places (1, 1, 3). Equal totals have stable ID ordering; results are live, so progress can move entries between requests. Only channels with View Channel and Read Message History participate in your results, including ranks/page totals. Role, member, and channel permissions are refreshed on reads and button actions. Unavailable contributors keep their totals and display an ID label. Read-view mentions never ping anyone.
 
 ## Manager controls
 
@@ -65,11 +66,11 @@ The optional `counting_views.sql` index initializes separately; failure disables
 
 Retired games use normal message processing. Paused/suspended games explain numeric attempts without deleting them; other chat retains normal logging/transformations. Active counting messages bypass unrelated transformations and generic message logging; the counting ledger retains accepted number, author/message IDs, and audited administrative actions. A deleted allowed role is pruned without stopping a game that has another eligible role. Losing the final role or channel suspends counting; add a replacement role and resume explicitly. Discord access is still configured manually.
 
-Text/image input options are deferred as an optional post-production enhancement; pure numbers remain the production behavior. Restoration, goals/pins, effects, and live topic/pinned status displays remain later work.
+Text/image input options are deferred as an optional post-production enhancement; pure numbers remain the production behavior. Restoration, goals/pins, competitive milestone effects, and live topic/pinned status displays remain later work.
 
 ## Verification and Discord usability gate
 
-Run counting tests and changed-file lint. Opt-in integration requires `COUNTING_TEST_DATABASE_URL` pointing only to a **disposable database**: the suite drops its counting tables. Without it, six PostgreSQL tests are skipped. Never use the application database.
+Run counting tests and changed-file lint. Opt-in integration requires `COUNTING_TEST_DATABASE_URL` pointing only to a **disposable database**: the suite drops its counting tables. Without it, the opt-in PostgreSQL tests are skipped. Never use the application database.
 
 Before release, have a manager and members who have not read this document test:
 
@@ -77,7 +78,7 @@ Before release, have a manager and members who have not read this document test:
 2. As a member in another channel, discover readable teams, identify missing roles/access versus waiting for a teammate, navigate to current/rules, and post the announced next number. Test bad formatting and both mistake/turn rules.
 3. Cancel and expire management previews. Count/reset/edit allowed roles during a preview and prove stale confirmations cannot overwrite unexpected progress. Try another user's controls and revoke permissions before confirming.
 4. Verify squad-only and mod-only members share one sequence, a dual-role member cannot take two turns, outsiders cannot count, and the same role can play in another channel. Compare team/contributor rankings, switch periods, browse page 2 and an invalid page, and check empty/deleted-role/departed-member cases. Hide a channel and deny history; it must not affect discovery, ranks, totals, or navigation.
-5. Pause/resume/reset/retire and change teams with both history choices; verify what is preserved. Repeated buttons do not repeat writes; guide failure preserves the game.
+5. Pause/resume/reset/retire and edit allowed roles; verify what is preserved. Repeated buttons do not repeat writes; guide failure preserves the game.
 6. Restart while both channels count: warnings precede disconnect, startup/reconnect is silent, and recent offline numbers get one non-pinging next-number reply without credit. Repeat with permission loss, failed/uncertain notice delivery, reconnect, and recovery of one shard without blocking another.
 7. Inspect narrow/mobile layouts. Identify and resolve misunderstandings before closing Phase 2.5's usability gate.
 
@@ -101,3 +102,37 @@ At first execution, each reward or punishment captures current roles (including 
 Use a designated test member holding disposable counting and unrelated roles below Soulbot's highest role. Configure a reward and verify a correct number receives ✅, removes all removable non-sticky roles, then adds the reward role. Repeat with a member who already holds the reward role; other removable roles must still be removed. Configure punishment, then separately test wrong numbers, text/attachments, consecutive turns when forbidden, and an ineligible member who can send: each should remove all removable non-sticky roles and add punishment. Reassign test roles as needed between cases. Check immutable roles are retained with an accurate status exception. Confirm counts follow the reset rules and contributor history survives. Verify disabled effects, configuration warnings, permission-loss retry/cancellation, and recovery after restart. Do not perform destructive smoke tests on ordinary members.
 
 Reward replacement update: no schema migration or setup rerun is needed. Existing reward settings and unfinished reward actions use remove-then-add after this code is deployed. Completed rewards are not replayed. The same retained-role exceptions and durable retry protections apply to both effects.
+
+
+## Lifetime ruins and automatic timeouts
+
+Each member has one lifetime ruin tally per server across all counting channels, including retired games and previous runs. A ruin is an eligible member's recorded submission that resets the count to 0. Historical user-triggered resets with a message ID and newer events explicitly flagged as ruins contribute to the tally. Older rejected mistakes that did not reset the count, manual manager resets, ineligible posts, count-limit rejections, duplicate deliveries, offline drops and role-action audit events do not contribute.
+
+| Lifetime ruins | Automatic server timeout |
+| ---: | --- |
+| 1 | Warning |
+| 2 | 10 minutes |
+| 3 | 20 minutes |
+| 4 | 40 minutes |
+| 5 | 80 minutes |
+| 6 onward | Doubles again each time, capped at 28 days |
+
+The timeout applies throughout the server. The tagged ruin reply shows the total, the queued timeout if applicable, and the next penalty. The rules in help, settings and newly posted channel guides explain the schedule. Managers should repost existing guides after updating. Members can check their own total via `/counting ruins`; managers can select another member. Resets, role changes and bot restarts preserve lifetime ruins.
+
+Existing history establishes the starting tally. The additive migration creates the timeout action table and indexes; it does not enqueue punishments for historical offenses. The next new ruin uses the full tally, which may already exceed the warning or 10-minute threshold.
+
+Timeouts require Moderate Members and Discord role hierarchy permitting Soulbot to moderate the member. Owners and administrators cannot be timed out by Soulbot. Timeouts operate independently of optional counting role effects, and both can apply to the same mistake. Timeout failures leave the saved count and ruin tally intact.
+
+The ledger remains the source of truth. A per-member transaction lock serializes ruins across channels, and the timeout request is committed with the triggering event. The leader-owned worker applies the fixed expiration recorded at the time of the ruin, retries failures up to five attempts with backoff, and skips expired requests. A retry cannot extend the original deadline. An existing equal or longer moderator timeout satisfies the action; a shorter one may be raised to the queued expiration. The latest action status is available in `/counting ruins` (processed, pending, failed or expired); a processed action records fulfillment at execution time, rather than the member's current Discord timeout state.
+
+### Discord timeout smoke test
+
+Use a designated test member with zero lifetime ruins, below Soulbot's highest role, in a test guild or disposable counting channels. Confirm Moderate Members is granted. Check `/counting ruins member:@TestMember` as a manager.
+
+1. Post an incorrect number as the test member. Confirm the post stays with ❌, the tagged reply shows one ruin and warns of a 10-minute penalty, and the saved count resets to 0.
+2. Repeat in either counting channel. Confirm two lifetime ruins, a queued 10-minute timeout, and the applied server timeout in Discord.
+3. Clear or wait out the test timeout, then ruin the count again. Confirm three lifetime ruins and a 20-minute timeout. Check that the next penalty is 40 minutes in `/counting ruins`.
+4. Verify an ordinary member cannot inspect another member's tally. Inspect help/settings and repost the guide to verify the rules.
+5. In the test guild, verify an unmoderatable member still accrues ruins, the run resets, and an unapplied timeout reaches a failed or expired state. Verify a longer existing moderator timeout is preserved and optional configured role effects continue to work.
+
+Live Discord moderation verification is required before releasing this behavior to members.
