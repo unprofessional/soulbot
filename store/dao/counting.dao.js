@@ -1,4 +1,5 @@
 const { pool } = require('../db/pool.js');
+const { RUIN_EVENT, timeoutMinutes } = require('../../features/counting/ruins.js');
 const { evaluate, shouldHandle, rolesOf, MAX_ROLES } = require('../../features/counting/domain.js');
 const normalize = row => row && ({ ...row, role_ids: rolesOf(row), current_count: Number(row.current_count), record: Number(row.record) });
 const SNAPSHOT_KEYS = ['id', 'history_id', 'run_id', 'version', 'state', 'role_ids', 'mistake_policy', 'allow_consecutive', 'reward_role_id', 'punishment_role_id', 'current_count', 'record', 'last_author_id', 'last_message_id'];
@@ -13,6 +14,23 @@ class CountingDAO {
     async get(guildId, channelId) {
         const result = await this.db.query(`${SELECT_GAME} WHERE guild_id=$1 AND channel_id=$2`, [guildId, channelId]);
         return normalize(result.rows[0]);
+    }
+    async ruinCount(guildId, memberId, db = this.db) {
+        const result = await db.query(`
+            SELECT COUNT(*)::text AS total FROM counting_event e
+            JOIN counting_game g ON g.id=e.game_id
+            WHERE g.guild_id=$1 AND e.author_id=$2 AND ${RUIN_EVENT}
+        `, [guildId, memberId]);
+        return Number(result.rows[0].total);
+    }
+    async latestTimeout(guildId, memberId) {
+        const result = await this.db.query(`
+            SELECT a.state,a.duration_minutes,a.expires_at FROM counting_timeout_action a
+            JOIN counting_event e ON e.message_id=a.message_id
+            JOIN counting_game g ON g.id=e.game_id
+            WHERE g.guild_id=$1 AND e.author_id=$2 ORDER BY e.id DESC LIMIT 1
+        `, [guildId, memberId]);
+        return result.rows[0];
     }
     async hasMessageEvent(guildId, channelId, messageId) {
         // Includes accepted entries in archived runs/history and other processed outcomes.
@@ -69,12 +87,12 @@ class CountingDAO {
                 // Re-fetch outside all locks if a manager changed any of those during Discord reads.
                 if (game.id !== observed.id || game.state !== observed.state ||
                     JSON.stringify(rolesOf(game)) !== JSON.stringify(rolesOf(observed))) return retry;
-                // Shares a lock with the effect worker: member actions commit in order across channels.
-                if (game.reward_role_id || game.punishment_role_id) await client.query(
-                    'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`counting-member:${guildId}:${attempt.authorId}`]);
                 const eligible = typeof membership === 'object' ? membership.eligible : membership;
                 const result = evaluate(game, { ...attempt, eligible });
                 const ruined = ['reset', 'format', 'alternation'].includes(result.outcome);
+                // Serialize a member's ruin tally and role intents across channels before writing.
+                if (ruined || game.reward_role_id || game.punishment_role_id) await client.query(
+                    'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`counting-member:${guildId}:${attempt.authorId}`]);
                 if (result.outcome === 'accepted') {
                     await client.query(`UPDATE counting_game SET current_count=$2, record=GREATEST(record,$2),last_author_id=$3,last_message_id=$4 WHERE id=$1`,
                         [game.id, result.number, attempt.authorId, attempt.messageId]);
@@ -83,6 +101,15 @@ class CountingDAO {
                 }
                 // Every attempted message is deduplicated, including reset-causing mistakes.
                 await this.event(client, game, result.outcome, attempt.authorId, attempt.messageId, result.number, ruined ? { ruined: true } : {});
+                let ruinCount, timeout = 0;
+                if (ruined) {
+                    ruinCount = await this.ruinCount(guildId, attempt.authorId, client);
+                    timeout = timeoutMinutes(ruinCount);
+                    if (timeout) await client.query(`
+                        INSERT INTO counting_timeout_action(message_id,ruin_count,duration_minutes,expires_at)
+                        VALUES($1,$2,$3,NOW()+($3::integer * INTERVAL '1 minute'))
+                    `, [attempt.messageId, ruinCount, timeout]);
+                }
                 const kind = result.outcome === 'accepted' ? 'reward'
                     : ['wrong', 'reset', 'format', 'ineligible', 'alternation', 'limit'].includes(result.outcome) ? 'punishment' : null;
                 const destination = kind && game[`${kind}_role_id`];
@@ -93,7 +120,7 @@ class CountingDAO {
                     [game.id, guildId, channelId, attempt.authorId, kind, destination, attempt.messageId, result.outcome,
                         membership.roleIds.filter(id => id !== guildId)]);
                 }
-                return { ...result, game, ruined, roleAction: Boolean(destination) };
+                return { ...result, game, ruined, ruinCount, timeoutMinutes: timeout, roleAction: Boolean(destination) };
             });
             if (result !== retry) return result;
         }

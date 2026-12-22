@@ -17,12 +17,14 @@ const descriptions = {
     retire: 'Preview removing this game from standings; history stays.',
     leaderboard: 'Compare the current counts and records of teams you can read.',
     top: 'See who posted the most accepted numbers in a channel.',
+    ruins: 'See your lifetime ruined counts and next timeout in this server.',
 };
 const data = new SlashCommandBuilder().setName('counting').setDescription('Find a team, count together, and manage counting games.').setDMPermission(false);
 for (const [action, description] of Object.entries(descriptions)) {
     data.addSubcommand(sub => {
         sub.setName(action).setDescription(description);
         if (['setup', 'role-add', 'role-remove'].includes(action)) return sub.addRoleOption(o => o.setName('role').setDescription('Existing role allowed to count here; members must already hold it.').setRequired(true));
+        if (action === 'ruins') return sub.addUserOption(o => o.setName('member').setDescription('Server managers can check another member; default is yourself.'));
         if (action !== 'leaderboard') sub.addChannelOption(o => o.setName('channel').setDescription('Counting text channel; leave empty to use this channel.').addChannelTypes(ChannelType.GuildText));
         if (['help', 'leaderboard', 'top'].includes(action)) sub.addIntegerOption(o => o.setName('page').setDescription(action === 'help' ? 'Your teams page (5 per page); default 1.' : 'Results page (10 per page); default 1.').setMinValue(1).setMaxValue(1000000));
         if (action === 'top') sub.addStringOption(o => o.setName('scope').setDescription('Default: all accepted contributions for the current team history.').addChoices({ name: 'All team history (survives ordinary resets)', value: 'lifetime' }, { name: 'Since the last restart at 1 (current run)', value: 'run' }));

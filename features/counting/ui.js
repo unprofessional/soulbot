@@ -8,7 +8,8 @@ const { rolesOf, MAX_ROLES } = require('./domain.js');
 const { snapshot } = require('../../store/dao/counting.dao.js');
 const { sessions, ownerOf, button, row, ButtonStyle } = require('./sessions.js');
 const { removalProblem, validateEffects } = require('./role_effects.js');
-const READ = new Set(['help', 'current', 'settings', 'status', 'leaderboard', 'top']);
+const { TIMEOUT_RULE, timeoutMinutes, durationLabel } = require('./ruins.js');
+const READ = new Set(['help', 'current', 'settings', 'status', 'leaderboard', 'top', 'ruins']);
 function userError(message) { return Object.assign(new Error(message), { userFacing: true }); }
 function payload(text, components = []) {
     // Embeds keep mobile responses scannable without exceeding Discord's 2,000-character message limit.
@@ -47,6 +48,7 @@ async function help(i, params = {}) {
     if (!unavailable) text += `\n${requested > pages ? `Page ${requested} is unavailable; showing last page. ` : ''}Page ${page}/${pages}.${page < pages ? ` Next: /counting help page:${page + 1}.` : ''}${page > 1 ? ` Previous: /counting help page:${page - 1}.` : ''}`;
     text += '\n\n**How to play**\nCount together: 1, 2, 3… Post only the next number. ✅ means accepted. Your channel’s rules decide whether teammates take turns and that eligible members’ mistakes reset the count to 0. Use /counting current before posting; /counting settings explains active rules. Offline posts may be missed.';
     const channelId = params.channelId;
+    text += `\n${TIMEOUT_RULE}`;
     if (channelId && context) {
         const game = games?.find(g => g.channel_id === channelId);
         if (game) text += `\n\n**Selected channel: <#${channelId}>**\n${copy.rules(game)}`;
@@ -62,6 +64,19 @@ async function help(i, params = {}) {
     return i.editReply(payload(text, controls));
 }
 async function read(i, action, params, context) {
+    if (action === 'ruins') {
+        const memberId = params.memberId || i.user.id;
+        if (memberId !== i.user.id && !manager(context)) throw userError('Manage Server is required to check another member’s ruin total.');
+        const [count, latest] = await Promise.all([
+            service.dao.ruinCount(i.guildId, memberId),
+            service.dao.latestTimeout(i.guildId, memberId),
+        ]);
+        const next = timeoutMinutes(count + 1);
+        const label = memberId === i.user.id ? 'Your' : `<@${memberId}>’s`;
+        const last = latest ? `\nLast counting timeout: ${durationLabel(latest.duration_minutes)} (${latest.state === 'done' ? 'processed' : latest.state}).` : '';
+        return i.editReply(payload(`**${label} lifetime ruins in this server: ${count}**\nNext ruin: ${next ? durationLabel(next) + ' timeout' : 'warning' }.${last}\n${TIMEOUT_RULE}`, [nav(i, null)]));
+    }
+
     const channelId = params.channelId || i.channelId || i.channel?.id;
     if (['leaderboard', 'top'].includes(action)) {
         const view = await buildView(i, context.viewer, action, { ...params, channelId });
@@ -82,6 +97,7 @@ async function read(i, action, params, context) {
         catch { effectStatus = 'Role action status unavailable; retry /counting status.'; }
     }
     if (action === 'status' && manager(context)) {
+        if (!i.guild.members.me?.permissions?.has(P.ModerateMembers)) effectStatus += '\nAutomatic counting timeouts need Moderate Members and sufficient role hierarchy.';
         for (const key of ['reward', 'punishment']) {
             const id = game[`${key}_role_id`];
             const problem = id && removalProblem(context.roles.get(id), i.guild);
@@ -94,7 +110,7 @@ async function read(i, action, params, context) {
 }
 function preview(i, action, channel, game, options, roleId) {
     let description;
-    if (action === 'setup') description = `**Start counting in <#${channel.id}> for <@&${roleId}>?**\nStart at **1**. Teammates take turns. Counting mistakes reset the count to 0. Change rules later with /counting configure.\nMembers need that role already; setup does not assign it or change channel access. Only counting posts belong here while active; mistakes stay visible with a ❌.`;
+    if (action === 'setup') description = `**Start counting in <#${channel.id}> for <@&${roleId}>?**\nStart at **1**. Teammates take turns. Counting mistakes reset the count to 0. Change rules later with /counting configure.\nMembers need that role already; setup does not assign it or change channel access. Only counting posts belong here while active; mistakes stay visible with a ❌.\n${TIMEOUT_RULE}`;
     else if (action === 'cancel-effects') description = '**Cancel failed role actions in this channel?**\nOnly failed actions are cancelled. Already completed role changes are not undone. Later actions for those members can proceed.';
     else if (action === 'retry-effects') description = '**Retry failed role actions in this channel?**\nFix role permissions first. Previously committed actions keep their original destination and removal plan. Later actions for the same member wait until earlier failures are resolved.';
     else if (action === 'reset') description = `**Restart <#${channel.id}> at 1?**\nLast: ${game.current_count}. Best ${game.record} and all accepted contributions for this team history are preserved. The current run and last-turn restriction are cleared.`;
@@ -251,6 +267,7 @@ async function execute(i) {
         return await dispatch(i, action, {
             channelId: ['setup', 'role-add', 'role-remove'].includes(action) ? i.channelId || i.channel?.id : i.options.getChannel('channel')?.id,
             page: ['help', 'leaderboard', 'top'].includes(action) ? i.options.getInteger('page') || 1 : 1,
+            memberId: action === 'ruins' ? i.options.getUser?.('member')?.id : undefined,
             scope: action === 'top' ? i.options.getString('scope') || 'lifetime' : undefined,
             options,
         });

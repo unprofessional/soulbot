@@ -1,6 +1,6 @@
 jest.mock('../features/counting/views.js', () => ({ buildView: jest.fn() }));
 jest.mock('../features/counting/service.js', () => ({
-    dao: { get: jest.fn(), list: jest.fn(), manage: jest.fn() }, isAvailable: jest.fn(() => true),
+    dao: { get: jest.fn(), list: jest.fn(), manage: jest.fn(), ruinCount: jest.fn(), latestTimeout: jest.fn() }, isAvailable: jest.fn(() => true),
     track: p => p, serial: (_key, fn) => fn(), validateTarget: jest.fn(), connected: () => true,
     getNotices: () => ({ remember: jest.fn(), status: () => '' }),
 }));
@@ -24,7 +24,7 @@ function interaction(action, management = false, opts = {}) {
     channel.guild = guild;
     return { guildId: 'g', channelId: 'c', channel, user: { id: 'u' }, guild, memberPermissions: viewer.permissions,
         options: { data: [{ name: action, options: Object.entries(opts).map(([name, value]) => ({ name, value })) }],
-            getSubcommand: () => action, getChannel: () => opts.channel || null,
+            getSubcommand: () => action, getUser: name => opts[name] ? { id: opts[name] } : null, getChannel: () => opts.channel || null,
             getRole: name => opts[name] ? { id: opts[name] } : null, getString: name => opts[name] ?? null,
             getBoolean: name => opts[name] ?? null, getInteger: name => opts[name] ?? null },
         reply: jest.fn(), followUp: jest.fn(), deferReply: jest.fn(), deferUpdate: jest.fn(), editReply: jest.fn(),
@@ -264,4 +264,20 @@ test('reward-only configuration warns about removing all roles and uses a danger
     expect(text(i)).not.toContain('keep existing roles');
     expect(i.editReply.mock.calls.at(-1)[0].components[0].toJSON().components[0].style).toBe(4);
     expect(service.dao.manage).not.toHaveBeenCalled();
+});
+
+test('ruins shows personal lifetime tally and next penalty, with manager-only access to other members', async () => {
+    service.dao.ruinCount.mockResolvedValue(3);
+    service.dao.latestTimeout.mockResolvedValue({ duration_minutes: 20, state: 'done' });
+    const own = interaction('ruins');
+    await command.execute(own);
+    expect(text(own)).toContain('Your lifetime ruins in this server: 3');
+    expect(text(own)).toContain('40 minutes timeout');
+    const denied = interaction('ruins', false, { member: 'other' });
+    await command.execute(denied);
+    expect(text(denied)).toContain('Manage Server');
+    expect(service.dao.ruinCount).toHaveBeenCalledTimes(1);
+    const manager = interaction('ruins', true, { member: 'other' });
+    await command.execute(manager);
+    expect(service.dao.ruinCount).toHaveBeenLastCalledWith('g', 'other');
 });
