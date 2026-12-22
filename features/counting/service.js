@@ -11,8 +11,11 @@ const { rejection } = require('./presentation.js');
 const { OfflineFeedback, isNumberAttempt } = require('./offline_feedback.js');
 const { CountingNotices, bounded } = require('./notices.js');
 const { RoleEffects } = require('./role_effects.js');
+const { CountingTimeouts } = require('./timeout_effects.js');
+const { ruinNotice } = require('./ruins.js');
 const dao = new CountingDAO();
 let roleEffects;
+let timeouts;
 let ready = false;
 let onlineSince = Infinity;
 const pending = new Set();
@@ -80,6 +83,7 @@ async function processMessage(message) {
         if (!result || result.outcome === 'ignored') return false;
         if (result.outcome === 'duplicate') return true;
         if (result.roleAction) roleEffects?.kick();
+        if (result.timeoutMinutes) timeouts?.kick();
         notices?.recovered(message.guildId, message.channelId);
         try {
             if (result.outcome === 'accepted') await message.react('✅');
@@ -89,7 +93,7 @@ async function processMessage(message) {
                     ? `<@${message.author.id}> ruined the count. ${{ reset: 'Wrong number.', format: 'Post numbers only.', alternation: 'Take turns.' }[result.outcome]} Reset to **0**. Next: **1**.`
                     : rejection(result);
                 const feedback = [message.reply({
-                    content: content + penalty,
+                    content: content + (result.ruined ? `\n${ruinNotice(result.ruinCount, result.timeoutMinutes)}` : '') + penalty,
                     allowedMentions: { parse: [], users: result.ruined ? [message.author.id] : [], repliedUser: false },
                 })];
                 if (result.ruined || result.outcome === 'ineligible') feedback.push(message.react('❌'));
@@ -132,17 +136,18 @@ async function initializeCounting(client) {
         try { await bounded(notices.load()); } catch (error) { console.error('[counting] Notice configuration unavailable:', error.message); }
     }
     roleEffects = new RoleEffects({ db: pool, client, accepting: shouldAcceptWork });
+    timeouts = new CountingTimeouts({ db: pool, client, accepting: shouldAcceptWork });
     let hasReady = false;
     client.once(Events.ClientReady, () => {
         hasReady = true; onlineSince = Date.now();
-        if (ready) { void notices.recover(); roleEffects.start(); }
+        if (ready) { void notices.recover(); roleEffects.start(); timeouts.start(); }
     });
     const suspend = (guildId, field, id) => {
         if (ready && shouldAcceptWork()) track(dao.suspendMissing(guildId, field, id)).catch(error => console.error('[counting] Suspension failed', error));
     };
     client.on(Events.ShardDisconnect, (_event, id) => { notices.disconnect(id); });
     const reconnect = id => {
-        if (hasReady && ready) { void notices.recover(id); roleEffects.kick(); }
+        if (hasReady && ready) { void notices.recover(id); roleEffects.kick(); timeouts.kick(); }
     };
     client.on(Events.ShardReconnecting, id => notices.disconnect(id));
     client.on(Events.ShardResume, id => reconnect(id));
@@ -150,7 +155,7 @@ async function initializeCounting(client) {
     client.on(Events.GuildRoleDelete, role => suspend(role.guild.id, 'role_id', role.id));
     client.on(Events.ChannelDelete, channel => { if (channel.guildId) suspend(channel.guildId, 'channel_id', channel.id); });
     registerDrainHandler('finish counting work and notify channels', async reason => {
-        await roleEffects.stop();
+        await Promise.all([roleEffects.stop(), timeouts.stop()]);
         await Promise.allSettled([...pending]);
         await bounded(notices.down(reason), 6000).catch(error => console.error('[counting] Shutdown notice budget exhausted:', error.message));
     });

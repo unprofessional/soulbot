@@ -73,3 +73,21 @@ CREATE TABLE IF NOT EXISTS counting_role_action (
 );
 CREATE INDEX IF NOT EXISTS counting_role_action_pending ON counting_role_action(state,next_attempt_at,id);
 CREATE INDEX IF NOT EXISTS counting_role_action_member ON counting_role_action(guild_id,member_id,id);
+
+-- Timeouts are committed with their triggering ruin and use a fixed expiry
+-- so retries cannot extend a punishment after an uncertain Discord response.
+CREATE TABLE IF NOT EXISTS counting_timeout_action (
+    message_id TEXT PRIMARY KEY REFERENCES counting_event(message_id) ON DELETE CASCADE,
+    ruin_count BIGINT NOT NULL CHECK (ruin_count >= 2),
+    duration_minutes INTEGER NOT NULL CHECK (duration_minutes BETWEEN 10 AND 40320),
+    expires_at TIMESTAMPTZ NOT NULL,
+    state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','done','failed','expired')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_error TEXT
+);
+CREATE INDEX IF NOT EXISTS counting_timeout_pending
+    ON counting_timeout_action(next_attempt_at) WHERE state='pending';
+CREATE INDEX IF NOT EXISTS counting_ruins_by_author
+    ON counting_event(author_id, game_id) WHERE message_id IS NOT NULL AND author_id IS NOT NULL
+    AND (kind='reset' OR detail @> '{"ruined":true}');

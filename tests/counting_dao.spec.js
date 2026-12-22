@@ -9,6 +9,7 @@ beforeEach(() => {
         return { rows: [], rowCount: 1 };
     }), release: jest.fn() };
     dao = new CountingDAO({ query: (...args) => client.query(...args), connect: jest.fn(async () => client) });
+    jest.spyOn(dao, 'ruinCount').mockResolvedValue(1);
 });
 const attempt = { authorId: 'b', messageId: 'm', content: '2' };
 test('commits acceptance and its deduplication ledger in one locked transaction', async () => {

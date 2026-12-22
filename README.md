@@ -3,6 +3,7 @@ a discord bot
 
 ## Features
 - Persist a nickname prefix for users that change their nicknames and profile pictures too often
+- Role-gated counting channel teams, contribution rankings, optional role effects, and escalating server timeouts for ruined counts. See the [counting guide](features/counting/README.md).
 
 ## Deployment
 
