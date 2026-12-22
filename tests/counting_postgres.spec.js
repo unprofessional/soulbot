@@ -10,7 +10,7 @@ suite('counting PostgreSQL integration (disposable database)', () => {
     beforeAll(async () => {
         pool = new Pool({ connectionString: process.env.COUNTING_TEST_DATABASE_URL });
         dao = new CountingDAO(pool);
-        await pool.query('DROP TABLE IF EXISTS counting_role_action, counting_allowed_role, counting_event, counting_game CASCADE');
+        await pool.query('DROP TABLE IF EXISTS counting_timeout_action, counting_role_action, counting_allowed_role, counting_event, counting_game CASCADE');
         const roleSchema = fs.readFileSync(require.resolve('../store/db/tables/tables.sql'), 'utf8')
             .match(/CREATE TABLE IF NOT EXISTS member_sticky_role \([\s\S]+?\);/)[0];
         await pool.query(roleSchema);
@@ -40,6 +40,29 @@ suite('counting PostgreSQL integration (disposable database)', () => {
         expect(await dao.get('different-guild', 'c')).toBeUndefined();
         const events = await pool.query("SELECT kind FROM counting_event WHERE message_id IS NOT NULL AND game_id IN (SELECT id FROM counting_game WHERE guild_id='g') ORDER BY id");
         expect(events.rows.map(e => e.kind)).toEqual(['accepted', 'accepted', 'reset', 'accepted']);
+    });
+    test('lifetime ruins include historical resets and serialize penalties across channels', async () => {
+        for (const channel of ['a', 'b']) await dao.manage('ruin-g', channel, 'admin', 'setup', { roleId: 'r' });
+        const game = await dao.get('ruin-g', 'a');
+        await pool.query(`INSERT INTO counting_event(game_id, history_id, run_id, version, kind, author_id, message_id, detail)
+            VALUES($1,1,1,1,'reset','member','historic-ruin','{}'),
+                ($1,1,1,1,'reset','member',NULL,'{}'),
+                ($1,1,1,1,'wrong','member','historic-rejected','{}')`, [game.id]);
+        expect(await dao.ruinCount('ruin-g', 'member')).toBe(1);
+        expect(await dao.latestTimeout('ruin-g', 'member')).toBeUndefined();
+        const submit = (channel, id) => dao.submit('ruin-g', channel, {
+            messageId: id, authorId: 'member', content: '99',
+        }, async () => true);
+        const results = await Promise.all([submit('a', 'ruin-a'), submit('b', 'ruin-b')]);
+        expect(results.map(r => r.ruinCount).sort()).toEqual([2, 3]);
+        expect(results.map(r => r.timeoutMinutes).sort()).toEqual([10, 20]);
+        expect((await submit('a', 'ruin-a')).outcome).toBe('duplicate');
+        expect(await dao.ruinCount('ruin-g', 'member')).toBe(3);
+        expect(await dao.ruinCount('ruin-g', 'other')).toBe(0);
+        expect(await dao.ruinCount('another-guild', 'member')).toBe(0);
+        expect(await dao.latestTimeout('ruin-g', 'member')).toMatchObject({ duration_minutes: 20, state: 'pending' });
+        const actions = await pool.query("SELECT duration_minutes FROM counting_timeout_action WHERE message_id IN ('ruin-a','ruin-b') ORDER BY duration_minutes");
+        expect(actions.rows.map(r => r.duration_minutes)).toEqual([10, 20]);
     });
     test('roles can participate in multiple channel teams and edits preserve history', async () => {
         await dao.manage('g', 'shared-role-channel', 'admin', 'setup', { roleId: 'r' });

@@ -4,6 +4,7 @@ jest.mock('../store/db/pool.js', () => ({ pool: { query: jest.fn(async () => ({ 
 jest.mock('../app/lifecycle.js', () => ({ shouldAcceptWork: jest.fn(() => true), registerDrainHandler: jest.fn() }));
 jest.mock('../store/dao/counting.dao.js', () => ({ CountingDAO: jest.fn(() => ({ get: jest.fn(), hasMessageEvent: jest.fn(async () => false), list: jest.fn(async () => []), submit: jest.fn(), suspendMissing: jest.fn(async () => {}) })) }));
 jest.mock('../features/counting/role_effects.js', () => ({ RoleEffects: jest.fn(() => ({ start: jest.fn(), kick: jest.fn(), stop: jest.fn() })) }));
+jest.mock('../features/counting/timeout_effects.js', () => ({ CountingTimeouts: jest.fn(() => ({ start: jest.fn(), kick: jest.fn(), stop: jest.fn() })) }));
 const service = require('../features/counting/service.js');
 const { shouldAcceptWork } = require('../app/lifecycle.js');
 let client;
@@ -189,13 +190,13 @@ test('the next fresh number still follows normal counting after an offline drop'
 test('a ruined count keeps the offending message, reacts, and pings only its author', async () => {
     const game = { state: 'active', current_count: 42 };
     service.dao.get.mockResolvedValue(game);
-    service.dao.submit.mockResolvedValue({ game, outcome: 'reset', ruined: true });
+    service.dao.submit.mockResolvedValue({ game, outcome: 'reset', ruined: true, ruinCount: 2, timeoutMinutes: 10 });
     const m = message({ content: '100', delete: jest.fn() });
     expect(await service.handleMessage(m)).toBe(true);
     expect(m.delete).not.toHaveBeenCalled();
     expect(m.react).toHaveBeenCalledWith('❌');
     expect(m.reply).toHaveBeenCalledWith({
-        content: '<@u> ruined the count. Wrong number. Reset to **0**. Next: **1**.',
+        content: '<@u> ruined the count. Wrong number. Reset to **0**. Next: **1**.\nLifetime ruins in this server: **2**. Server timeout queued: **10 minutes**. Next ruin: **20 minutes** (max 28 days).',
         allowedMentions: { parse: [], users: ['u'], repliedUser: false },
     });
 });
