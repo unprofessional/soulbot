@@ -2,6 +2,7 @@ const { SlashCommandBuilder, ChannelType } = require('discord.js');
 const ui = require('../../features/counting/ui.js');
 const descriptions = {
     help: 'Find your teams, learn to play, or set up a competition.',
+    milestones: 'See this team’s next milestone and the announcement schedule.',
     current: 'See the next number and whether it is your turn.',
     settings: 'Read this team’s rules and learn how to change them.',
     status: 'Check whether counting works and how to fix a problem.',

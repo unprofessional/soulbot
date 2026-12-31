@@ -66,7 +66,7 @@ The optional `counting_views.sql` index initializes separately; failure disables
 
 Retired games use normal message processing. Paused/suspended games explain numeric attempts without deleting them; other chat retains normal logging/transformations. Active counting messages bypass unrelated transformations and generic message logging; the counting ledger retains accepted number, author/message IDs, and audited administrative actions. A deleted allowed role is pruned without stopping a game that has another eligible role. Losing the final role or channel suspends counting; add a replacement role and resume explicitly. Discord access is still configured manually.
 
-Text/image input options are deferred as an optional post-production enhancement; pure numbers remain the production behavior. Restoration, goals/pins, competitive milestone effects, and live topic/pinned status displays remain later work.
+Text/image input options are deferred as an optional post-production enhancement; pure numbers remain the production behavior. Restoration, goals/pins, competitive milestone rewards, and live topic/pinned status displays remain later work.
 
 ## Verification and Discord usability gate
 
@@ -161,6 +161,19 @@ In a test server, manually time out a test member and give another the configure
 
 From any server channel, a manager with Manage Server can run `/counting set-announcement-channel counting-channel:#uptown announcement-channel:#counting-news`. Both options use Discord's searchable channel picker. Pick a saved counting game as the source and a separate text or announcement channel that you can view and Soulbot can post in. Multiple teams can share a destination. Check a team's destination in `/counting settings` or `/counting status`.
 
-This setting routes Jailbreak results. Ruin replies and outage notices still appear in the counting channel. Milestone announcements are a future feature. Run `/counting unset-announcement-channel counting-channel:#uptown` to send results to the counting channel again. Soulbot also falls back there if the configured destination was deleted or became inaccessible.
+This setting routes milestone announcements and Jailbreak results. A ruined count also gets a copy there after Soulbot attempts the tagged reply in the counting channel. The copy names the member without pinging and shows the count before the reset. Outage notices stay in the counting channel. Run `/counting unset-announcement-channel counting-channel:#uptown` to post milestone and Jailbreak announcements in the counting channel and disable mirrored ruins. If the configured destination becomes inaccessible, milestones and Jailbreak fall back to the counting channel.
 
 To test in Discord, set a route from a third channel. Verify the counting team's settings show the destination, then trigger Jailbreak in a test guild and check that its result goes to the destination while the ruin reply stays with the count. Unset the route and verify the next result goes back to the counting channel.
+
+
+## Milestone announcements
+
+Run `/counting milestones` in the counting channel or select one with `channel:`. The private embed shows the next milestone, the distance to it and where it will be announced. The Milestones button in the team views opens the same screen. The schedule is fixed.
+
+| Interval | Announced counts |
+| --- | --- |
+| 100 | 100, 200, …, 1,000 |
+| 1,000 | 2,000, 3,000, …, 10,000 |
+| 10,000 | 20,000, 30,000, …, 100,000 |
+
+Each power of ten increases the interval tenfold. Reaching a number in a new run can announce it again. The announcement comes from the accepted counting event, so duplicate deliveries, edits, and moderator resets do not announce. Announcements are best effort and do not affect saved progress.

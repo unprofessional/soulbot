@@ -317,3 +317,13 @@ test('announcement routing rejects non-managers and destinations Soulbot cannot 
     expect(text(manager)).toContain('Soulbot needs View Channel and Send Messages');
     expect(service.dao.manage).not.toHaveBeenCalled();
 });
+
+test('milestones shows the next magnitude step in a private embed and offers three navigation buttons', async () => {
+    service.dao.get.mockResolvedValue({ ...game, current_count: 1000 });
+    const i = interaction('milestones');
+    await command.execute(i);
+    expect(i.deferReply).toHaveBeenCalledWith({ ephemeral: true });
+    expect(text(i)).toContain('Next milestone: **2,000**');
+    expect(i.editReply.mock.calls.at(-1)[0].components[0].toJSON().components).toHaveLength(3);
+    expect(service.dao.manage).not.toHaveBeenCalled();
+});
