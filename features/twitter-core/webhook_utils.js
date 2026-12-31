@@ -1,3 +1,4 @@
+const { withWebhookProxy } = require('../../lib/webhook_proxy.js');
 const { TWITTER_RENDER_VERSION } = require('./render_version.js');
 // features/twitter-core/webhook_utils.js
 
@@ -63,49 +64,6 @@ function buildQuoteTweetEmbed(qtMetadata, quoteUrl) {
         footer: { text: 'Quoted post on X' },
     };
 }
-
-/** Resolve impersonation identity: server nickname + server avatar if set, else global. */
-const resolveImpersonationIdentity = (message) => {
-    // Prefer server nickname; fall back to global display name or username
-    const displayName =
-        message.member?.nickname ||
-        message.author.globalName ||
-        message.author.username;
-
-    // Prefer server/guild avatar (Server Profile). If the member has a guild-specific
-    // avatar set, GuildMember#displayAvatarURL() will return it; otherwise it falls back
-    // to the user's universal avatar.
-    const guildScopedAvatarURL = message.member?.displayAvatarURL
-        ? message.member.displayAvatarURL({ dynamic: true })
-        : null;
-
-    const userAvatarURL = message.author.displayAvatarURL({ dynamic: true });
-
-    const avatarURL = guildScopedAvatarURL || userAvatarURL;
-
-    return { displayName, avatarURL };
-};
-
-/**
- * Builds a webhook for impersonating a user, optionally scoped to a thread.
- */
-const webhookBuilder = async (parentChannel, message, displayName, avatarURL) => {
-    const webhook = await parentChannel.createWebhook({
-        name: displayName,
-        // Using the resolved avatar (guild-scoped if present)
-        avatar: avatarURL,
-    });
-
-    let threadId;
-
-    if (message.hasThread && message.thread) {
-        threadId = message.thread.id;
-    } else if (message.channel.isThread()) {
-        threadId = message.channel.id;
-    }
-
-    return { webhook, threadId };
-};
 
 /**
  * Strips query parameters from Twitter/X URLs and wraps in <angle brackets>.
@@ -210,80 +168,64 @@ const sendWebhookProxyMessageInternal = async (
     originalLink,
     { preferProvidedContent = false, extraEmbeds = [], preserveLinkEmbeds = false, kind, isolated = false } = {}
 ) => {
-    const parentChannel = message.channel.isThread() ? message.channel.parent : message.channel;
-    if (!isolated) {
-        const webhooks = await parentChannel.fetchWebhooks();
-
-        // Clean up bot-owned webhooks first
-        const botWebhooks = webhooks.filter(wh => wh.owner?.id === message.client.user.id);
-        for (const webhook of botWebhooks.values()) {
-            await webhook.delete().catch(err => console.warn(`Failed to delete webhook: ${err}`));
-        }
-    }
-
     const embeds = [
         ...(Array.isArray(extraEmbeds) ? extraEmbeds : []),
         ...buildCommunityNoteEmbeds(message, communityNotes),
     ].filter(Boolean);
 
-    // Prefer guild nickname + guild avatar for impersonation identity
-    const { displayName, avatarURL } = resolveImpersonationIdentity(message);
-
-    const { webhook, threadId } = await webhookBuilder(parentChannel, message, displayName, avatarURL);
-
-    registerPendingRenderOwnership(webhook.id, {
-        owningUserId: message.author.id,
-        ownerUsername: message.author.username || null,
-        ownerGlobalName: message.author.globalName || null,
-        ownerDisplayName: displayName || message.author.globalName || message.author.username || null,
-        originalMessageId: message.id,
-        originalChannelId: message.channel?.id || null,
-        originalLink: originalLink || null,
-        threadId: threadId || null,
-        renderVersion: TWITTER_RENDER_VERSION,
-        kind: kind || (preferProvidedContent ? 'message_replacement' : 'twitter_render'),
-    });
-
     try {
-        const rawContent = preferProvidedContent
-            ? (content || message.content || '')
-            : (message.content || content || '');
-        const modifiedContent = preserveLinkEmbeds ? rawContent : trimQueryParamsFromTwitXUrl(rawContent);
+        await withWebhookProxy({
+            channel: message.channel, user: message.author, member: message.member,
+            threadId: message.hasThread ? message.thread?.id : undefined,
+        }, async ({ webhook, displayName, threadId, send }) => {
+            registerPendingRenderOwnership(webhook.id, {
+                owningUserId: message.author.id,
+                ownerUsername: message.author.username || null,
+                ownerGlobalName: message.author.globalName || null,
+                ownerDisplayName: displayName || message.author.globalName || message.author.username || null,
+                originalMessageId: message.id,
+                originalChannelId: message.channel?.id || null,
+                originalLink: originalLink || null,
+                threadId: threadId || null,
+                renderVersion: TWITTER_RENDER_VERSION,
+                kind: kind || (preferProvidedContent ? 'message_replacement' : 'twitter_render'),
+            });
 
-        // If this was a reply, simulate it with a header + quote
-        const replyMeta = isolated ? null : await getReplyMeta(message);
-        const finalContent = buildSimulatedReplyText(message, modifiedContent, replyMeta);
+            const rawContent = preferProvidedContent
+                ? (content || message.content || '')
+                : (message.content || content || '');
+            const modifiedContent = preserveLinkEmbeds ? rawContent : trimQueryParamsFromTwitXUrl(rawContent);
 
-        // Allow only explicit user mentions already present in the rendered text.
-        // This preserves intentional <@user> wakeups while still blocking
-        // @everyone/@here and role mentions from being parsed.
-        const allowedMentions = isolated ? { parse: [] } : buildAllowedMentions(finalContent, replyMeta);
+            // If this was a reply, simulate it with a header + quote
+            const replyMeta = isolated ? null : await getReplyMeta(message);
+            const finalContent = buildSimulatedReplyText(message, modifiedContent, replyMeta);
 
-        const proxy = await webhook.send({
-            content: finalContent,
-            ...(embeds.length && { embeds }),
-            ...(threadId && { threadId }),
-            username: displayName,
-            avatarURL, // also set per-message to ensure correct avatar on send
-            files,
-            allowedMentions,
-        });
-        if (isolated) {
-            try { await message.delete(); }
-            catch (error) {
-                await webhook.deleteMessage(proxy.id, threadId).catch(() => {});
-                throw error;
+            // Allow only explicit user mentions already present in the rendered text.
+            // This preserves intentional <@user> wakeups while still blocking
+            // @everyone/@here and role mentions from being parsed.
+            const allowedMentions = isolated ? { parse: [] } : buildAllowedMentions(finalContent, replyMeta);
+
+            const proxy = await send({
+                content: finalContent,
+                ...(embeds.length && { embeds }),
+                files,
+                allowedMentions,
+            });
+            if (isolated) {
+                try { await message.delete(); }
+                catch (error) {
+                    await webhook.deleteMessage(proxy.id, threadId).catch(() => {});
+                    throw error;
+                }
             }
-        }
+            if (!isolated) await message.delete().catch(err => console.warn(`Failed to delete source message: ${err}`));
+        });
     } catch (error) {
         console.error('>>> sendWebhookProxyMsg error:', error);
-        await webhook.delete().catch(err => console.warn(`Failed to delete webhook after send error: ${err}`));
         error.originalLink = originalLink;
         throw error;
     }
 
-    if (!isolated) await message.delete().catch(err => console.warn(`Failed to delete source message: ${err}`));
-    await webhook.delete().catch(err => console.warn(`Failed to delete webhook: ${err}`));
 };
 
 const sendWebhookProxyMsg = async (
@@ -349,50 +291,28 @@ const sendWebhookReplacementBatch = async (messages, content, files = []) => {
     }
 
     const anchorMessage = list[0];
-    const parentChannel = anchorMessage.channel.isThread() ? anchorMessage.channel.parent : anchorMessage.channel;
-    const webhooks = await parentChannel.fetchWebhooks();
-
-    const botWebhooks = webhooks.filter(wh => wh.owner?.id === anchorMessage.client.user.id);
-    for (const webhook of botWebhooks.values()) {
-        await webhook.delete().catch(err => console.warn(`Failed to delete webhook: ${err}`));
-    }
-
-    const { displayName, avatarURL } = resolveImpersonationIdentity(anchorMessage);
-    const { webhook, threadId } = await webhookBuilder(parentChannel, anchorMessage, displayName, avatarURL);
-
-    registerPendingRenderOwnership(webhook.id, {
-        owningUserId: anchorMessage.author.id,
-        ownerUsername: anchorMessage.author.username || null,
-        ownerGlobalName: anchorMessage.author.globalName || null,
-        ownerDisplayName: displayName || anchorMessage.author.globalName || anchorMessage.author.username || null,
-        originalMessageId: anchorMessage.id,
-        originalChannelId: anchorMessage.channel?.id || null,
-        originalLink: null,
-        threadId: threadId || null,
-        kind: 'message_replacement_batch',
-    });
-
-    try {
-        const modifiedContent = trimQueryParamsFromTwitXUrl(content || '');
-        await webhook.send({
-            content: modifiedContent,
-            ...(threadId && { threadId }),
-            username: displayName,
-            avatarURL,
-            files,
-            allowedMentions: buildAllowedMentions(modifiedContent),
+    await withWebhookProxy({
+        channel: anchorMessage.channel, user: anchorMessage.author, member: anchorMessage.member,
+        threadId: anchorMessage.hasThread ? anchorMessage.thread?.id : undefined,
+    }, async ({ webhook, displayName, threadId, send }) => {
+        registerPendingRenderOwnership(webhook.id, {
+            owningUserId: anchorMessage.author.id,
+            ownerUsername: anchorMessage.author.username || null,
+            ownerGlobalName: anchorMessage.author.globalName || null,
+            ownerDisplayName: displayName || anchorMessage.author.globalName || anchorMessage.author.username || null,
+            originalMessageId: anchorMessage.id,
+            originalChannelId: anchorMessage.channel?.id || null,
+            originalLink: null,
+            threadId: threadId || null,
+            kind: 'message_replacement_batch',
         });
-    } catch (error) {
-        console.error('>>> sendWebhookReplacementBatch error:', error);
-        await webhook.delete().catch(err => console.warn(`Failed to delete webhook after send error: ${err}`));
-        throw error;
-    }
 
-    for (const message of list) {
-        await message.delete().catch(err => console.warn(`Failed to delete source message: ${err}`));
-    }
-
-    await webhook.delete().catch(err => console.warn(`Failed to delete webhook: ${err}`));
+        const modifiedContent = trimQueryParamsFromTwitXUrl(content || '');
+        await send({ content: modifiedContent, files, allowedMentions: buildAllowedMentions(modifiedContent) });
+        for (const message of list) {
+            await message.delete().catch(err => console.warn(`Failed to delete source message: ${err}`));
+        }
+    });
 };
 
 /**
@@ -450,66 +370,27 @@ const sendGifReply = async (
  * invoking member's current server identity when available.
  */
 const sendInteractionWebhookProxy = async (interaction, content, { files = [], originalLink } = {}) => {
-    const channel = interaction.channel;
-    if (!channel) {
-        throw new Error('Interaction channel unavailable.');
-    }
-
-    const parentChannel = channel.isThread() ? channel.parent : channel;
-    if (!parentChannel) {
-        throw new Error('Unable to resolve parent channel for webhook send.');
-    }
-
+    const { channel, user } = interaction;
     const member = interaction.guild
-        ? await interaction.guild.members.fetch(interaction.user.id).catch(() => null)
+        ? await interaction.guild.members.fetch(user.id).catch(() => null)
         : null;
-
-    const displayName =
-        member?.nickname ||
-        interaction.user.globalName ||
-        interaction.user.username;
-
-    const avatarURL = member?.displayAvatarURL
-        ? member.displayAvatarURL({ dynamic: true })
-        : interaction.user.displayAvatarURL({ dynamic: true });
-
-    const webhook = await parentChannel.createWebhook({
-        name: displayName,
-        avatar: avatarURL,
-    });
-
-    if (originalLink) {
-        registerPendingRenderOwnership(webhook.id, {
-            owningUserId: interaction.user.id,
-            ownerUsername: interaction.user.username || null,
-            ownerGlobalName: interaction.user.globalName || null,
-            ownerDisplayName: displayName,
-            originalMessageId: null,
-            originalChannelId: channel.id,
-            originalLink,
-            threadId: channel.isThread() ? channel.id : null,
-            kind: 'twitter_render',
-            renderVersion: TWITTER_RENDER_VERSION,
-        });
-    }
-
-    try {
-        const payload = {
-            content,
-            username: displayName,
-            avatarURL,
-            files,
-            allowedMentions: { parse: [] },
-        };
-
-        if (channel.isThread()) {
-            payload.threadId = channel.id;
+    await withWebhookProxy({ channel, user, member }, async ({ webhook, displayName, threadId, send }) => {
+        if (originalLink) {
+            registerPendingRenderOwnership(webhook.id, {
+                owningUserId: user.id,
+                ownerUsername: user.username || null,
+                ownerGlobalName: user.globalName || null,
+                ownerDisplayName: displayName,
+                originalMessageId: null,
+                originalChannelId: channel.id,
+                originalLink,
+                threadId: threadId || null,
+                kind: 'twitter_render',
+                renderVersion: TWITTER_RENDER_VERSION,
+            });
         }
-
-        await webhook.send(payload);
-    } finally {
-        await webhook.delete().catch(err => console.warn(`Failed to delete webhook: ${err}`));
-    }
+        await send({ content, files });
+    });
 };
 
 module.exports = {
@@ -523,5 +404,4 @@ module.exports = {
     sendVideoReply,
     sendGifReply,
     sendInteractionWebhookProxy,
-    webhookBuilder, // optional: only export if reused directly elsewhere
 };
