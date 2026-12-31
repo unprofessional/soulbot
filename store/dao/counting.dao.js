@@ -2,7 +2,7 @@ const { pool } = require('../db/pool.js');
 const { RUIN_EVENT, timeoutMinutes } = require('../../features/counting/ruins.js');
 const { evaluate, shouldHandle, rolesOf, MAX_ROLES } = require('../../features/counting/domain.js');
 const normalize = row => row && ({ ...row, role_ids: rolesOf(row), current_count: Number(row.current_count), record: Number(row.record) });
-const SNAPSHOT_KEYS = ['id', 'history_id', 'run_id', 'version', 'state', 'role_ids', 'mistake_policy', 'allow_consecutive', 'reward_role_id', 'punishment_role_id', 'current_count', 'record', 'last_author_id', 'last_message_id'];
+const SNAPSHOT_KEYS = ['id', 'history_id', 'run_id', 'version', 'state', 'role_ids', 'mistake_policy', 'allow_consecutive', 'free_hand_enabled', 'reward_role_id', 'punishment_role_id', 'current_count', 'record', 'last_author_id', 'last_message_id'];
 function snapshot(game) {
     return game ? Object.fromEntries(SNAPSHOT_KEYS.map(key => [key, key === 'role_ids' ? rolesOf(game) : game[key] ?? null])) : null;
 }
@@ -31,6 +31,30 @@ class CountingDAO {
             WHERE g.guild_id=$1 AND e.author_id=$2 ORDER BY e.id DESC LIMIT 1
         `, [guildId, memberId]);
         return result.rows[0];
+    }
+    async freeHandBalance(gameId, memberId) {
+        const { rows } = await this.db.query('SELECT credits FROM counting_free_hand WHERE game_id=$1 AND member_id=$2', [gameId, memberId]);
+        return rows[0]?.credits ?? '0';
+    }
+    async reserveFreeHand(guildId, sourceId, targetId, memberId, roleIds) {
+        return this.transaction(guildId, sourceId, async (client, source) => {
+            if (!source?.free_hand_enabled || source.state !== 'active' || !rolesOf(source).some(id => roleIds.includes(id))) {
+                throw invalid('Use an active free-hand home channel where you have a counting role.');
+            }
+            const result = await client.query(`
+                UPDATE counting_free_hand SET credits=credits-1
+                WHERE game_id=$1 AND member_id=$2 AND credits>0 AND EXISTS (
+                    SELECT 1 FROM counting_game WHERE guild_id=$3 AND channel_id=$4 AND id<>$1
+                        AND state='active' AND free_hand_enabled
+                ) RETURNING game_id,generation,credits
+            `, [source.id, memberId, guildId, targetId]);
+            return result.rows[0];
+        });
+    }
+    async refundFreeHand(reservation, memberId) {
+        await this.db.query(`
+            UPDATE counting_free_hand SET credits=credits+1 WHERE game_id=$1 AND member_id=$2 AND generation=$3
+        `, [reservation.game_id, memberId, reservation.generation]);
     }
     async hasMessageEvent(guildId, channelId, messageId) {
         // Includes accepted entries in archived runs/history and other processed outcomes.
@@ -101,6 +125,19 @@ class CountingDAO {
                 }
                 // Every attempted message is deduplicated, including reset-causing mistakes.
                 await this.event(client, game, result.outcome, attempt.authorId, attempt.messageId, result.number, ruined ? { ruined: true } : {});
+                let forfeited;
+                if (result.outcome === 'accepted' && game.free_hand_enabled) {
+                    await client.query(`
+                        INSERT INTO counting_free_hand(game_id,member_id,credits) VALUES($1,$2,1)
+                        ON CONFLICT(game_id,member_id) DO UPDATE SET credits=counting_free_hand.credits+1
+                    `, [game.id, attempt.authorId]);
+                } else if (ruined && game.free_hand_enabled) {
+                    const bank = await client.query('SELECT credits FROM counting_free_hand WHERE game_id=$1 AND member_id=$2 FOR UPDATE', [game.id, attempt.authorId]);
+                    forfeited = bank.rows[0]?.credits;
+                    if (forfeited !== undefined) await client.query(`
+                        UPDATE counting_free_hand SET credits=0,generation=generation+1 WHERE game_id=$1 AND member_id=$2
+                    `, [game.id, attempt.authorId]);
+                }
                 let ruinCount, timeout = 0;
                 if (ruined) {
                     ruinCount = await this.ruinCount(guildId, attempt.authorId, client);
@@ -120,7 +157,7 @@ class CountingDAO {
                     [game.id, guildId, channelId, attempt.authorId, kind, destination, attempt.messageId, result.outcome,
                         membership.roleIds.filter(id => id !== guildId)]);
                 }
-                return { ...result, game, ruined, ruinCount, timeoutMinutes: timeout, roleAction: Boolean(destination) };
+                return { ...result, game, ruined, ruinCount, ...(forfeited && forfeited !== '0' && { forfeited }), timeoutMinutes: timeout, roleAction: Boolean(destination) };
             });
             if (result !== retry) return result;
         }
@@ -163,8 +200,10 @@ class CountingDAO {
                     await client.query('UPDATE counting_game SET version=version+1 WHERE id=$1', [game.id]);
                 } else if (action === 'configure') {
                     if (options.roleId || options.history) throw invalid('Teams are channels now. Use /counting role-add or role-remove; role changes keep all channel history.');
-                    await client.query(`UPDATE counting_game SET mistake_policy=COALESCE($2,mistake_policy),allow_consecutive=COALESCE($3,allow_consecutive),version=version+1 WHERE id=$1`,
-                        [game.id, options.policy ?? null, options.consecutive ?? null]);
+                    await client.query(`UPDATE counting_game SET mistake_policy=COALESCE($2,mistake_policy),allow_consecutive=COALESCE($3,allow_consecutive),free_hand_enabled=COALESCE($4,free_hand_enabled),version=version+1 WHERE id=$1`,
+                        [game.id, options.policy ?? null, options.consecutive ?? null, options.freeHand ?? null]);
+                    if (options.freeHand === false && game.free_hand_enabled) await client.query(
+                        'UPDATE counting_free_hand SET credits=0,generation=generation+1 WHERE game_id=$1', [game.id]);
                     for (const key of ['reward', 'punishment']) {
                         const option = `${key}RoleId`;
                         if (Object.hasOwn(options, option)) await client.query(

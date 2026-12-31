@@ -1,3 +1,4 @@
+const { handleFreeHand } = require('./free_hand.js');
 const { randomBytes } = require('node:crypto');
 const { PermissionFlagsBits: P, ChannelType } = require('discord.js');
 const service = require('./service.js');
@@ -116,7 +117,7 @@ function preview(i, action, channel, game, options, roleId) {
     else if (action === 'reset') description = `**Restart <#${channel.id}> at 1?**\nLast: ${game.current_count}. Best ${game.record} and all accepted contributions for this team history are preserved. The current run and last-turn restriction are cleared.`;
     else if (action === 'retire') description = `**Retire <#${channel.id}>?**\nRemove it from team standings and allow normal chat. Saved progress and contribution history remain. A manager can use ${copy.example('resume', channel.id)} to reactivate it.`;
     else if (action === 'role-add' || action === 'role-remove') description = `**${action === 'role-add' ? 'Allow' : 'Remove'} <@&${options.roleId}> ${action === 'role-add' ? 'in' : 'from'} team <#${channel.id}>?**\nMembers need any one allowed role. The channel keeps its shared count, best, turns, and contributor history; this changes eligibility only. Channel permissions are unchanged.`;
-    else description = `**Change rules in <#${channel.id}>?**\n${copy.rules({ ...game, allow_consecutive: options.consecutive ?? game.allow_consecutive, reward_role_id: Object.hasOwn(options, 'rewardRoleId') ? options.rewardRoleId : game.reward_role_id, punishment_role_id: Object.hasOwn(options, 'punishmentRoleId') ? options.punishmentRoleId : game.punishment_role_id })}\nOmitted settings stay unchanged.`;
+    else description = `**Change rules in <#${channel.id}>?**\n${copy.rules({ ...game, allow_consecutive: options.consecutive ?? game.allow_consecutive, free_hand_enabled: options.freeHand ?? game.free_hand_enabled, reward_role_id: Object.hasOwn(options, 'rewardRoleId') ? options.rewardRoleId : game.reward_role_id, punishment_role_id: Object.hasOwn(options, 'punishmentRoleId') ? options.punishmentRoleId : game.punishment_role_id })}\nOmitted settings stay unchanged.${options.freeHand === false && game.free_hand_enabled ? '\nDisabling free-hand clears everyone’s credits in this team.' : ''}`;
 
     const group = { used: false };
     const data = { action: 'confirm', managementAction: action, channelId: channel.id, options, expected: snapshot(game), group };
@@ -178,7 +179,7 @@ async function manage(i, action, params, context) {
         return preview(i, action, channel, game, { roleId: options.roleId, roleWarning: action === 'role-add' ? await roleWarning(i.guild, options.roleId) : null });
     }
     if (action === 'configure') {
-        const changes = options.consecutive != null || ['rewardRoleId', 'punishmentRoleId'].some(key => Object.hasOwn(options, key));
+        const changes = options.consecutive != null || options.freeHand != null || ['rewardRoleId', 'punishmentRoleId'].some(key => Object.hasOwn(options, key));
         if (!changes) return read(i, 'configure', { channelId }, context);
         await validate(i.guild, channel, rolesOf(game).filter(id => context.roles.has(id))[0]);
         await validateEffects(i.guild, options);
@@ -230,6 +231,7 @@ async function dispatch(i, action, params = {}) {
     if (action === 'help') return help(i, params);
     if (!service.isAvailable()) throw userError('Counting is temporarily unavailable. Your saved progress is not reset. Use /counting help; ask a manager to check bot status.');
     const context = await contextFor(i);
+    if (['free-hand', 'heckle'].includes(action)) return handleFreeHand(i, action, params, context, service.dao, service.connected);
     if (READ.has(action)) return read(i, action, params, context);
     if (action === 'confirm') return confirm(i, params, context);
     return manage(i, action, params, context);
@@ -256,6 +258,7 @@ async function execute(i) {
             options.roleId = i.options.getRole('role', true)?.id;
         } else if (action === 'configure') {
             if (i.options.data?.[0]?.options?.some(o => ['role', 'history'].includes(o.name))) throw userError('Channels are teams now. Use /counting role-add or role-remove for eligibility; /counting configure changes rules only. Channel history is preserved.');
+            options.freeHand = i.options.getBoolean('free-hand');
             options.consecutive = i.options.getBoolean('consecutive');
             for (const key of ['reward', 'punishment']) {
                 const role = i.options.getRole(`${key}-role`);
@@ -267,6 +270,7 @@ async function execute(i) {
         return await dispatch(i, action, {
             channelId: ['setup', 'role-add', 'role-remove'].includes(action) ? i.channelId || i.channel?.id : i.options.getChannel('channel')?.id,
             page: ['help', 'leaderboard', 'top'].includes(action) ? i.options.getInteger('page') || 1 : 1,
+            heckle: action === 'heckle' ? i.options.getString('message', true) : undefined,
             memberId: action === 'ruins' ? i.options.getUser?.('member')?.id : undefined,
             scope: action === 'top' ? i.options.getString('scope') || 'lifetime' : undefined,
             options,

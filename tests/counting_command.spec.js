@@ -47,7 +47,7 @@ test('setup has exactly one required role option; existing configure options and
     const json = command.data.toJSON();
     expect(json.default_member_permissions).toBeUndefined();
     expect(json.options.find(o => o.name === 'setup').options.map(o => [o.name, o.required])).toEqual([['role', true]]);
-    expect(json.options.find(o => o.name === 'configure').options.map(o => o.name)).toEqual(['channel', 'consecutive', 'reward-role', 'punishment-role', 'clear-reward', 'clear-punishment']);
+    expect(json.options.find(o => o.name === 'configure').options.map(o => o.name)).toEqual(['channel', 'free-hand', 'consecutive', 'reward-role', 'punishment-role', 'clear-reward', 'clear-punishment']);
 });
 test('current, rules, and status answer different questions without mutations', async () => {
     const current = interaction('current'); await command.execute(current);

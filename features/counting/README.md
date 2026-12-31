@@ -136,3 +136,13 @@ Use a designated test member with zero lifetime ruins, below Soulbot's highest r
 5. In the test guild, verify an unmoderatable member still accrues ruins, the run resets, and an unapplied timeout reaches a failed or expired state. Verify a longer existing moderator timeout is preserved and optional configured role effects continue to work.
 
 Live Discord moderation verification is required before releasing this behavior to members.
+
+## Free-hand heckles
+
+Managers can turn on `/counting configure free-hand:true` in each participating channel. Both home and rival channels must opt in. Give Soulbot Manage Webhooks in channels that receive heckles. Existing games start with this setting off and earn credits only for new correct counts after enabling it.
+
+Each accepted count earns its author one credit in that channel. Use `/counting free-hand` there to see your bank, or `/counting heckle channel:#rival message:…` to spend one. You need a current home counting role, home send access, and read access to the rival channel. A Discord timeout blocks spending. The proxy uses your server name and avatar, labels the post **Free-hand heckle**, suppresses mentions and link embeds, and cannot change the count.
+
+A ruin clears your bank for that team. Disabling the setting clears that team's banks. Confirmed delivery failures return the credit unless the bank was cleared in the meantime. If Discord leaves delivery uncertain, the reservation stays spent to prevent duplicate posts.
+
+To test, opt in two disposable counting channels. Post a correct number, check the balance, then spend it on a numeric heckle directed at the rival. Verify the rival count stays put and that another spend fails. Earn a fresh credit, ruin your home count, and confirm its balance returns to zero.

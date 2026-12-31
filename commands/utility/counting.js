@@ -17,6 +17,8 @@ const descriptions = {
     retire: 'Preview removing this game from standings; history stays.',
     leaderboard: 'Compare the current counts and records of teams you can read.',
     top: 'See who posted the most accepted numbers in a channel.',
+    heckle: 'Spend a free-hand credit to post in another counting channel.',
+    'free-hand': 'Check your free-hand credits in this counting channel.',
     ruins: 'See your lifetime ruined counts and next timeout in this server.',
 };
 const data = new SlashCommandBuilder().setName('counting').setDescription('Find a team, count together, and manage counting games.').setDMPermission(false);
@@ -24,11 +26,16 @@ for (const [action, description] of Object.entries(descriptions)) {
     data.addSubcommand(sub => {
         sub.setName(action).setDescription(description);
         if (['setup', 'role-add', 'role-remove'].includes(action)) return sub.addRoleOption(o => o.setName('role').setDescription('Existing role allowed to count here; members must already hold it.').setRequired(true));
+        if (action === 'heckle') return sub
+            .addChannelOption(o => o.setName('channel').setDescription('Rival counting channel.').addChannelTypes(ChannelType.GuildText).setRequired(true))
+            .addStringOption(o => o.setName('message').setDescription('Your free-hand message.').setMaxLength(500).setRequired(true));
+        if (action === 'free-hand') return sub;
         if (action === 'ruins') return sub.addUserOption(o => o.setName('member').setDescription('Server managers can check another member; default is yourself.'));
         if (action !== 'leaderboard') sub.addChannelOption(o => o.setName('channel').setDescription('Counting text channel; leave empty to use this channel.').addChannelTypes(ChannelType.GuildText));
         if (['help', 'leaderboard', 'top'].includes(action)) sub.addIntegerOption(o => o.setName('page').setDescription(action === 'help' ? 'Your teams page (5 per page); default 1.' : 'Results page (10 per page); default 1.').setMinValue(1).setMaxValue(1000000));
         if (action === 'top') sub.addStringOption(o => o.setName('scope').setDescription('Default: all accepted contributions for the current team history.').addChoices({ name: 'All team history (survives ordinary resets)', value: 'lifetime' }, { name: 'Since the last restart at 1 (current run)', value: 'run' }));
         if (action === 'configure') {
+            sub.addBooleanOption(o => o.setName('free-hand').setDescription('Enable earning and receiving heckles. Disabling clears the team’s banks.'));
             sub.addBooleanOption(o => o.setName('consecutive').setDescription('True: allow consecutive turns. False: teammates take turns.'));
             sub.addRoleOption(o => o.setName('reward-role').setDescription('Correct count: remove ALL removable roles except sticky roles, then add this role.'));
             sub.addRoleOption(o => o.setName('punishment-role').setDescription('Any counting mistake: remove ALL removable roles except sticky roles, then add this role.'));
