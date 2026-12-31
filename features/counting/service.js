@@ -93,7 +93,7 @@ async function processMessage(message) {
                     ? `<@${message.author.id}> ruined the count. ${{ reset: 'Wrong number.', format: 'Post numbers only.', alternation: 'Take turns.' }[result.outcome]} Reset to **0**. Next: **1**.`
                     : rejection(result);
                 const feedback = [message.reply({
-                    content: content + (result.ruined ? `\n${ruinNotice(result.ruinCount, result.timeoutMinutes)}` : '') + penalty,
+                    content: content + (result.forfeited ? `\nFree-hand credits lost: **${result.forfeited}**.` : '') + (result.ruined ? `\n${ruinNotice(result.ruinCount, result.timeoutMinutes)}` : '') + penalty,
                     allowedMentions: { parse: [], users: result.ruined ? [message.author.id] : [], repliedUser: false },
                 })];
                 if (result.ruined || result.outcome === 'ineligible') feedback.push(message.react('❌'));

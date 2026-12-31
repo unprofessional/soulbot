@@ -91,3 +91,12 @@ CREATE INDEX IF NOT EXISTS counting_timeout_pending
 CREATE INDEX IF NOT EXISTS counting_ruins_by_author
     ON counting_event(author_id, game_id) WHERE message_id IS NOT NULL AND author_id IS NOT NULL
     AND (kind='reset' OR detail @> '{"ruined":true}');
+
+ALTER TABLE counting_game ADD COLUMN IF NOT EXISTS free_hand_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE TABLE IF NOT EXISTS counting_free_hand (
+    game_id BIGINT NOT NULL REFERENCES counting_game(id) ON DELETE CASCADE,
+    member_id TEXT NOT NULL,
+    credits BIGINT NOT NULL DEFAULT 0 CHECK (credits >= 0),
+    generation BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (game_id, member_id)
+);
