@@ -100,3 +100,18 @@ CREATE TABLE IF NOT EXISTS counting_free_hand (
     generation BIGINT NOT NULL DEFAULT 0,
     PRIMARY KEY (game_id, member_id)
 );
+
+ALTER TABLE counting_game ADD COLUMN IF NOT EXISTS punishment_effect TEXT
+    CHECK (punishment_effect IN ('jailbreak'));
+ALTER TABLE counting_game ADD COLUMN IF NOT EXISTS jailbreak_role_id TEXT;
+CREATE TABLE IF NOT EXISTS counting_jailbreak_action (
+    message_id TEXT PRIMARY KEY REFERENCES counting_event(message_id) ON DELETE CASCADE,
+    mute_role_id TEXT,
+    state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','running','done','interrupted','expired')),
+    released INTEGER NOT NULL DEFAULT 0,
+    failed INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS counting_jailbreak_pending
+    ON counting_jailbreak_action(message_id) WHERE state='pending';
+-- The previous Discord leader has already stopped by schema initialization.
+UPDATE counting_jailbreak_action SET state='interrupted' WHERE state='running';

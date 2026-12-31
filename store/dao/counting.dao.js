@@ -2,7 +2,7 @@ const { pool } = require('../db/pool.js');
 const { RUIN_EVENT, timeoutMinutes } = require('../../features/counting/ruins.js');
 const { evaluate, shouldHandle, rolesOf, MAX_ROLES } = require('../../features/counting/domain.js');
 const normalize = row => row && ({ ...row, role_ids: rolesOf(row), current_count: Number(row.current_count), record: Number(row.record) });
-const SNAPSHOT_KEYS = ['id', 'history_id', 'run_id', 'version', 'state', 'role_ids', 'mistake_policy', 'allow_consecutive', 'free_hand_enabled', 'reward_role_id', 'punishment_role_id', 'current_count', 'record', 'last_author_id', 'last_message_id'];
+const SNAPSHOT_KEYS = ['id', 'history_id', 'run_id', 'version', 'state', 'role_ids', 'mistake_policy', 'allow_consecutive', 'free_hand_enabled', 'punishment_effect', 'jailbreak_role_id', 'reward_role_id', 'punishment_role_id', 'current_count', 'record', 'last_author_id', 'last_message_id'];
 function snapshot(game) {
     return game ? Object.fromEntries(SNAPSHOT_KEYS.map(key => [key, key === 'role_ids' ? rolesOf(game) : game[key] ?? null])) : null;
 }
@@ -35,6 +35,13 @@ class CountingDAO {
     async freeHandBalance(gameId, memberId) {
         const { rows } = await this.db.query('SELECT credits FROM counting_free_hand WHERE game_id=$1 AND member_id=$2', [gameId, memberId]);
         return rows[0]?.credits ?? '0';
+    }
+    async hasDesignatedMuteRole(guildId, roleIds) {
+        const result = await this.db.query(`
+            SELECT 1 FROM counting_game WHERE guild_id=$1 AND punishment_effect='jailbreak'
+                AND state<>'retired' AND jailbreak_role_id=ANY($2::text[]) LIMIT 1
+        `, [guildId, roleIds]);
+        return result.rowCount > 0;
     }
     async reserveFreeHand(guildId, sourceId, targetId, memberId, roleIds) {
         return this.transaction(guildId, sourceId, async (client, source) => {
@@ -147,6 +154,10 @@ class CountingDAO {
                         VALUES($1,$2,$3,NOW()+($3::integer * INTERVAL '1 minute'))
                     `, [attempt.messageId, ruinCount, timeout]);
                 }
+                const jailbreak = ruined && game.punishment_effect === 'jailbreak';
+                if (jailbreak) await client.query(
+                    'INSERT INTO counting_jailbreak_action(message_id,mute_role_id) VALUES($1,$2)',
+                    [attempt.messageId, game.jailbreak_role_id]);
                 const kind = result.outcome === 'accepted' ? 'reward'
                     : ['wrong', 'reset', 'format', 'ineligible', 'alternation', 'limit'].includes(result.outcome) ? 'punishment' : null;
                 const destination = kind && game[`${kind}_role_id`];
@@ -157,7 +168,7 @@ class CountingDAO {
                     [game.id, guildId, channelId, attempt.authorId, kind, destination, attempt.messageId, result.outcome,
                         membership.roleIds.filter(id => id !== guildId)]);
                 }
-                return { ...result, game, ruined, ruinCount, ...(forfeited && forfeited !== '0' && { forfeited }), timeoutMinutes: timeout, roleAction: Boolean(destination) };
+                return { ...result, game, ruined, ruinCount, ...(forfeited && forfeited !== '0' && { forfeited }), timeoutMinutes: timeout, ...(jailbreak && { jailbreak }), roleAction: Boolean(destination) };
             });
             if (result !== retry) return result;
         }
@@ -204,6 +215,10 @@ class CountingDAO {
                         [game.id, options.policy ?? null, options.consecutive ?? null, options.freeHand ?? null]);
                     if (options.freeHand === false && game.free_hand_enabled) await client.query(
                         'UPDATE counting_free_hand SET credits=0,generation=generation+1 WHERE game_id=$1', [game.id]);
+                    if (Object.hasOwn(options, 'punishmentEffect')) await client.query(
+                        'UPDATE counting_game SET punishment_effect=$2 WHERE id=$1', [game.id, options.punishmentEffect]);
+                    if (Object.hasOwn(options, 'jailbreakRoleId')) await client.query(
+                        'UPDATE counting_game SET jailbreak_role_id=$2 WHERE id=$1', [game.id, options.jailbreakRoleId]);
                     for (const key of ['reward', 'punishment']) {
                         const option = `${key}RoleId`;
                         if (Object.hasOwn(options, option)) await client.query(

@@ -14,16 +14,18 @@ async function handleFreeHand(i, action, params, context, dao, connected) {
     const rival = target(context, i.guildId, params.channelId);
     if (rival.id === source.id) return reply('Choose a different counting channel.');
     const { viewer } = context;
+    const roleIds = [...viewer.roles.cache.keys()];
     if (viewer.isCommunicationDisabled() || !source.permissionsFor(viewer)?.has(P.SendMessages)) {
         return reply('You need permission to send in your home channel to use a free-hand credit.');
     }
+    if (await dao.hasDesignatedMuteRole(i.guildId, roleIds)) return reply('Muted members cannot spend free-hand credits.');
     if (!connected(i.guildId, source.id) || !connected(i.guildId, rival.id)) return reply('Counting is reconnecting. Try again shortly.');
     if (!rival.permissionsFor(i.guild.members.me)?.has([P.ViewChannel, P.SendMessages, P.ManageWebhooks])) {
         return reply('Soulbot needs View Channel, Send Messages, and Manage Webhooks in the rival channel.');
     }
     const message = params.heckle.trim();
     if (!message || message.length > 500) return reply('Enter a heckle between 1 and 500 characters.');
-    const reservation = await dao.reserveFreeHand(i.guildId, source.id, rival.id, i.user.id, [...viewer.roles.cache.keys()]);
+    const reservation = await dao.reserveFreeHand(i.guildId, source.id, rival.id, i.user.id, roleIds);
     if (!reservation) return reply('You need a free-hand credit and an active rival channel with free-hand enabled.');
     let sendStarted = false;
     try {

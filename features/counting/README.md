@@ -146,3 +146,13 @@ Each accepted count earns its author one credit in that channel. Use `/counting 
 A ruin clears your bank for that team. Disabling the setting clears that team's banks. Confirmed delivery failures return the credit unless the bank was cleared in the meantime. If Discord leaves delivery uncertain, the reservation stays spent to prevent duplicate posts.
 
 To test, opt in two disposable counting channels. Post a correct number, check the balance, then spend it on a numeric heckle directed at the rival. Verify the rival count stays put and that another spend fails. Earn a fresh credit, ruin your home count, and confirm its balance returns to zero.
+
+## Jailbreak punishment effect
+
+A manager can set `/counting configure punishment-effect:Jailbreak` in a counting channel. An eligible member's ruin triggers server-wide amnesty, including manual Discord timeouts. Set the optional `jailbreak-mute-role:@Muted` in the same command to also release that role, including its sticky assignments. Soulbot needs Moderate Members. Removing the designated role requires Manage Roles and sufficient hierarchy. Use `clear-jailbreak-mute-role:true` for timeouts only, or `punishment-effect:Off` to disable new Jailbreaks.
+
+Jailbreak queues with the ruin in PostgreSQL. A single leader-owned worker processes it ahead of the timeout for the same ruin. It excludes the triggering member so their normal punishment still applies. It does not change ruin tallies, bans or kicks. The channel announcement reports members released and members with restrictions Soulbot could not remove.
+
+The worker scans current guild membership. It rechecks a timeout against its scan before clearing it. Discord does not provide an atomic compare-and-clear operation. An action older than two minutes is skipped, and a started action interrupted by a restart is recorded as interrupted without replaying the amnesty. The worker records failures when it lacks permission or cannot remove a restriction.
+
+In a test server, manually time out a test member and give another the configured mute role. Ruin the count as a third member who has at least one ruin. Verify the first two are freed, the triggering member receives their normal timeout, and the report matches. Repeat with an unmanageable role/member and verify the result is reported without blocking the offender's timeout.

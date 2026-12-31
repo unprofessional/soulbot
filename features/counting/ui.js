@@ -117,12 +117,12 @@ function preview(i, action, channel, game, options, roleId) {
     else if (action === 'reset') description = `**Restart <#${channel.id}> at 1?**\nLast: ${game.current_count}. Best ${game.record} and all accepted contributions for this team history are preserved. The current run and last-turn restriction are cleared.`;
     else if (action === 'retire') description = `**Retire <#${channel.id}>?**\nRemove it from team standings and allow normal chat. Saved progress and contribution history remain. A manager can use ${copy.example('resume', channel.id)} to reactivate it.`;
     else if (action === 'role-add' || action === 'role-remove') description = `**${action === 'role-add' ? 'Allow' : 'Remove'} <@&${options.roleId}> ${action === 'role-add' ? 'in' : 'from'} team <#${channel.id}>?**\nMembers need any one allowed role. The channel keeps its shared count, best, turns, and contributor history; this changes eligibility only. Channel permissions are unchanged.`;
-    else description = `**Change rules in <#${channel.id}>?**\n${copy.rules({ ...game, allow_consecutive: options.consecutive ?? game.allow_consecutive, free_hand_enabled: options.freeHand ?? game.free_hand_enabled, reward_role_id: Object.hasOwn(options, 'rewardRoleId') ? options.rewardRoleId : game.reward_role_id, punishment_role_id: Object.hasOwn(options, 'punishmentRoleId') ? options.punishmentRoleId : game.punishment_role_id })}\nOmitted settings stay unchanged.${options.freeHand === false && game.free_hand_enabled ? '\nDisabling free-hand clears everyone’s credits in this team.' : ''}`;
+    else description = `**Change rules in <#${channel.id}>?**\n${copy.rules({ ...game, allow_consecutive: options.consecutive ?? game.allow_consecutive, free_hand_enabled: options.freeHand ?? game.free_hand_enabled, punishment_effect: Object.hasOwn(options, 'punishmentEffect') ? options.punishmentEffect : game.punishment_effect, jailbreak_role_id: Object.hasOwn(options, 'jailbreakRoleId') ? options.jailbreakRoleId : game.jailbreak_role_id, reward_role_id: Object.hasOwn(options, 'rewardRoleId') ? options.rewardRoleId : game.reward_role_id, punishment_role_id: Object.hasOwn(options, 'punishmentRoleId') ? options.punishmentRoleId : game.punishment_role_id })}\nOmitted settings stay unchanged.${options.freeHand === false && game.free_hand_enabled ? '\nDisabling free-hand clears everyone’s credits in this team.' : ''}`;
 
     const group = { used: false };
     const data = { action: 'confirm', managementAction: action, channelId: channel.id, options, expected: snapshot(game), group };
     return i.editReply(payload(`${description}${options.roleWarning ? `\n⚠️ ${options.roleWarning}` : ''}\nConfirm within two minutes or cancel.`, [row(
-        button(i, action === 'setup' ? 'Start counting' : 'Confirm change', data, action === 'reset' || action === 'retire' || Boolean(options.punishmentRoleId || options.rewardRoleId) ? ButtonStyle.Danger : ButtonStyle.Primary),
+        button(i, action === 'setup' ? 'Start counting' : 'Confirm change', data, action === 'reset' || action === 'retire' || Boolean(options.punishmentRoleId || options.rewardRoleId || options.punishmentEffect || options.jailbreakRoleId) ? ButtonStyle.Danger : ButtonStyle.Primary),
         button(i, 'Cancel', { action: 'cancel', group }),
     )]));
 }
@@ -139,6 +139,19 @@ async function roleWarning(guild, roleId) {
     const problem = removalProblem(role, guild);
     return problem ? `Soulbot cannot remove <@&${roleId}> because ${problem}. Counting rewards and punishments cannot strip this role or its access.` : null;
 }
+async function validateJailbreak(guild, game, options) {
+    if (!Object.hasOwn(options, 'punishmentEffect') && !Object.hasOwn(options, 'jailbreakRoleId')) return;
+    const effect = Object.hasOwn(options, 'punishmentEffect') ? options.punishmentEffect : game.punishment_effect;
+    const roleId = Object.hasOwn(options, 'jailbreakRoleId') ? options.jailbreakRoleId : game.jailbreak_role_id;
+    if (!effect) return;
+    const bot = await guild.members.fetchMe({ force: true });
+    if (!bot.permissions?.has(P.ModerateMembers)) throw userError('Soulbot needs Moderate Members to enable Jailbreak.');
+    if (roleId) {
+        const problem = removalProblem(await guild.roles.fetch(roleId), guild);
+        if (problem) throw userError(`Soulbot cannot remove the Jailbreak mute role because ${problem}.`);
+    }
+}
+
 async function manage(i, action, params, context) {
     if (!manager(context)) throw userError('You need Manage Server to manage games. Use /counting help to find a team you can play in.');
     const channelId = ['setup', 'role-add', 'role-remove'].includes(action) ? (i.channelId || i.channel?.id) : params.channelId || i.channelId || i.channel?.id;
@@ -179,10 +192,11 @@ async function manage(i, action, params, context) {
         return preview(i, action, channel, game, { roleId: options.roleId, roleWarning: action === 'role-add' ? await roleWarning(i.guild, options.roleId) : null });
     }
     if (action === 'configure') {
-        const changes = options.consecutive != null || options.freeHand != null || ['rewardRoleId', 'punishmentRoleId'].some(key => Object.hasOwn(options, key));
+        const changes = options.consecutive != null || options.freeHand != null || ['rewardRoleId', 'punishmentRoleId', 'punishmentEffect', 'jailbreakRoleId'].some(key => Object.hasOwn(options, key));
         if (!changes) return read(i, 'configure', { channelId }, context);
         await validate(i.guild, channel, rolesOf(game).filter(id => context.roles.has(id))[0]);
         await validateEffects(i.guild, options);
+        await validateJailbreak(i.guild, game, options);
         return preview(i, action, channel, game, options);
     }
     if (['reset', 'retire', 'retry-effects', 'cancel-effects'].includes(action)) return preview(i, action, channel, game, {});
@@ -198,6 +212,7 @@ async function confirm(i, data, context) {
     if (data.managementAction === 'role-remove' && rolesOf(data.expected).filter(id => context.roles.has(id)).length <= 1) throw userError('Keep at least one existing allowed role. Add a replacement before removing this one.');
     if (['setup', 'configure', 'resume', 'role-add'].includes(data.managementAction)) await validate(i.guild, channel, data.options.roleId || rolesOf(data.expected).filter(id => context.roles.has(id))[0]);
     await validateEffects(i.guild, data.options);
+    await validateJailbreak(i.guild, data.expected || {}, data.options);
     if (['setup', 'role-add'].includes(data.managementAction)) {
         const warning = await roleWarning(i.guild, data.options.roleId);
         if (warning && warning !== data.options.roleWarning) return preview(i, data.managementAction, channel,
@@ -258,6 +273,12 @@ async function execute(i) {
             options.roleId = i.options.getRole('role', true)?.id;
         } else if (action === 'configure') {
             if (i.options.data?.[0]?.options?.some(o => ['role', 'history'].includes(o.name))) throw userError('Channels are teams now. Use /counting role-add or role-remove for eligibility; /counting configure changes rules only. Channel history is preserved.');
+            const effect = i.options.getString('punishment-effect');
+            if (effect) options.punishmentEffect = effect === 'off' ? null : effect;
+            const mute = i.options.getRole('jailbreak-mute-role');
+            const clearMute = i.options.getBoolean('clear-jailbreak-mute-role');
+            if (mute && clearMute) throw userError('Choose one of jailbreak-mute-role and clear-jailbreak-mute-role.');
+            if (mute || clearMute) options.jailbreakRoleId = mute?.id ?? null;
             options.freeHand = i.options.getBoolean('free-hand');
             options.consecutive = i.options.getBoolean('consecutive');
             for (const key of ['reward', 'punishment']) {
