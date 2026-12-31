@@ -1,3 +1,4 @@
+const { sendCountingAnnouncement } = require('./announcements.js');
 const StickyRoleDAO = require('../../store/dao/sticky_role.dao.js');
 const { removalProblem } = require('./role_effects.js');
 
@@ -70,11 +71,8 @@ async function runJailbreak({ db, client, accepting }, action) {
     await db.query('UPDATE counting_jailbreak_action SET state=$2,released=$3,failed=$4 WHERE message_id=$1',
         [action.message_id, interrupted ? 'interrupted' : 'done', released.size, failed.size]);
     try {
-        const channel = await guild?.channels.fetch(action.channel_id);
-        await channel?.send({
-            content: `🔓 **Jailbreak${interrupted ? ' interrupted' : ''}!** Released **${released.size}** member(s).${failed.size ? ` **${failed.size}** had a restriction Soulbot could not remove.` : ''}`,
-            allowedMentions: { parse: [] },
-        });
+        const content = `🔓 **Jailbreak${interrupted ? ' interrupted' : ''}!** Released **${released.size}** member(s).${failed.size ? ` **${failed.size}** had a restriction Soulbot could not remove.` : ''}`;
+        await sendCountingAnnouncement(guild, action.channel_id, action.announcement_channel_id, content);
     } catch (error) { console.warn('[counting Jailbreak] Announcement failed:', error.message); }
 }
 

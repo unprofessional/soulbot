@@ -111,6 +111,14 @@ suite('counting PostgreSQL integration (disposable database)', () => {
             { message_id: 'jail-second', mute_role_id: 'muted' },
         ]);
     });
+    test('announcement destinations are scoped to each game and can be unset', async () => {
+        for (const channel of ['source', 'other']) await dao.manage('news-g', channel, 'admin', 'setup', { roleId: 'r' });
+        await dao.manage('news-g', 'source', 'admin', 'set-announcement-channel', { announcementChannelId: 'news' });
+        expect((await dao.get('news-g', 'source')).announcement_channel_id).toBe('news');
+        expect((await dao.get('news-g', 'other')).announcement_channel_id).toBeNull();
+        await dao.manage('news-g', 'source', 'admin', 'unset-announcement-channel');
+        expect((await dao.get('news-g', 'source')).announcement_channel_id).toBeNull();
+    });
     test('roles can participate in multiple channel teams and edits preserve history', async () => {
         await dao.manage('g', 'shared-role-channel', 'admin', 'setup', { roleId: 'r' });
         await expect(dao.manage('g', 'c', 'admin', 'setup', { roleId: 'r' })).rejects.toThrow('already has a game');
