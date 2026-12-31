@@ -36,6 +36,10 @@ for (const [action, description] of Object.entries(descriptions)) {
         if (action === 'top') sub.addStringOption(o => o.setName('scope').setDescription('Default: all accepted contributions for the current team history.').addChoices({ name: 'All team history (survives ordinary resets)', value: 'lifetime' }, { name: 'Since the last restart at 1 (current run)', value: 'run' }));
         if (action === 'configure') {
             sub.addBooleanOption(o => o.setName('free-hand').setDescription('Enable earning and receiving heckles. Disabling clears the team’s banks.'));
+            sub.addStringOption(o => o.setName('punishment-effect').setDescription('Server-wide effect when an eligible member ruins this count.')
+                .addChoices({ name: 'Jailbreak', value: 'jailbreak' }, { name: 'Off', value: 'off' }));
+            sub.addRoleOption(o => o.setName('jailbreak-mute-role').setDescription('Optional server mute role that Jailbreak removes.'));
+            sub.addBooleanOption(o => o.setName('clear-jailbreak-mute-role').setDescription('True: Jailbreak clears Discord timeouts only.'));
             sub.addBooleanOption(o => o.setName('consecutive').setDescription('True: allow consecutive turns. False: teammates take turns.'));
             sub.addRoleOption(o => o.setName('reward-role').setDescription('Correct count: remove ALL removable roles except sticky roles, then add this role.'));
             sub.addRoleOption(o => o.setName('punishment-role').setDescription('Any counting mistake: remove ALL removable roles except sticky roles, then add this role.'));

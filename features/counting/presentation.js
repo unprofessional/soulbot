@@ -11,7 +11,12 @@ const stateLabel = state => ({ active: 'Active', paused: 'Paused', suspended: 'N
 const next = game => game.current_count < MAX_COUNT ? String(game.current_count + 1) : 'Limit reached; reset needed';
 const nextNumberSentence = game => game.current_count < MAX_COUNT ? `The next number is **${next(game)}**.` : 'Count limit reached; ask a manager to reset.';
 const effects = game => `Reward: ${game.reward_role_id ? `correct count removes ALL removable roles except sticky roles, then adds <@&${game.reward_role_id}>. Includes unrelated/moderation roles; @everyone, managed roles, and roles above Soulbot remain. Role changes may take a moment` : 'off'}.\nPunishment: ${game.punishment_role_id ? `any counting mistake removes ALL removable roles except sticky roles, then adds <@&${game.punishment_role_id}>. Includes text/images, wrong numbers, turn violations, ineligible posts, and count-limit mistakes; downtime/system failures are excluded. @everyone, managed roles, and roles above Soulbot remain. Role changes may take a moment` : 'off'}.`;
-const rules = game => `${game.allow_consecutive ? 'You may count consecutive numbers.' : 'Teammates take turns; no two turns in a row.'}\nAn eligible member’s wrong number, invalid format, or turn violation resets the count to 0. Next: 1.\n${TIMEOUT_RULE}\n${effects(game)}${game.free_hand_enabled ? '\nFree-hand is on. Each accepted count earns one credit here. A ruin forfeits your bank here. See /counting free-hand.' : ''}`;
+function jailbreakRule(game) {
+    if (game.punishment_effect !== 'jailbreak') return '';
+    const mute = game.jailbreak_role_id ? ` and removes the mute role <@&${game.jailbreak_role_id}> (including sticky assignments)` : '';
+    return `\n**Jailbreak**: A ruin clears active Discord timeouts across the server, including moderator timeouts${mute}. The triggering member still faces their own penalty.`;
+}
+const rules = game => `${game.allow_consecutive ? 'You may count consecutive numbers.' : 'Teammates take turns; no two turns in a row.'}\nAn eligible member’s wrong number, invalid format, or turn violation resets the count to 0. Next: 1.\n${TIMEOUT_RULE}\n${effects(game)}${jailbreakRule(game)}${game.free_hand_enabled ? '\nFree-hand is on. Each accepted count earns one credit here. A ruin forfeits your bank here. See /counting free-hand.' : ''}`;
 function availability(game, channel, guild, roles, connected = true) {
     if (game.state !== 'active') return stateLabel(game.state);
     if (!rolesOf(game).some(id => roles?.has(id))) return 'No existing allowed roles';
