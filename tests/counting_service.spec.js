@@ -200,3 +200,38 @@ test('a ruined count keeps the offending message, reacts, and pings only its aut
         allowedMentions: { parse: [], users: ['u'], repliedUser: false },
     });
 });
+
+test('mirrors a ruin only after the local reply settles', async () => {
+    const order = [];
+    const game = { current_count: 250, announcement_channel_id: 'news' };
+    service.dao.get.mockResolvedValue(game);
+    service.dao.submit.mockResolvedValue({ game, outcome: 'reset', ruined: true, ruinCount: 1 });
+    const send = jest.fn(async () => order.push('news'));
+    const guild = { id: 'g', members: { me: {} }, channels: { fetch: jest.fn(async () => ({
+        guildId: 'g', type: 0, permissionsFor: () => ({ has: () => true }), send,
+    })) } };
+    const m = message({ guild, reply: jest.fn(async () => {
+        await Promise.resolve();
+        order.push('local');
+    }) });
+    expect(await service.handleMessage(m)).toBe(true);
+    expect(order).toEqual(['local', 'news']);
+    expect(send).toHaveBeenCalledWith({
+        content: '<#c> · ❌ <@u> ruined the count at **250**. Reset to **0**.',
+        allowedMentions: { parse: [] },
+    });
+});
+
+test.each([[100, true], [1000, true], [1100, false], [2000, true], [11000, false], [20000, true]])(
+    'announces accepted %i according to its magnitude band', async (number, announced) => {
+        const game = { current_count: number - 1 };
+        service.dao.get.mockResolvedValue(game);
+        service.dao.submit.mockResolvedValue({ game, outcome: 'accepted', number });
+        const send = jest.fn();
+        const guild = { members: { me: {} }, channels: { fetch: jest.fn(async () => ({ send })) } };
+        const m = message({ guild });
+        expect(await service.handleMessage(m)).toBe(true);
+        expect(m.react).toHaveBeenCalledWith('✅');
+        expect(send).toHaveBeenCalledTimes(announced ? 1 : 0);
+    },
+);

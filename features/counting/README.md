@@ -66,7 +66,7 @@ The optional `counting_views.sql` index initializes separately; failure disables
 
 Retired games use normal message processing. Paused/suspended games explain numeric attempts without deleting them; other chat retains normal logging/transformations. Active counting messages bypass unrelated transformations and generic message logging; the counting ledger retains accepted number, author/message IDs, and audited administrative actions. A deleted allowed role is pruned without stopping a game that has another eligible role. Losing the final role or channel suspends counting; add a replacement role and resume explicitly. Discord access is still configured manually.
 
-Text/image input options are deferred as an optional post-production enhancement; pure numbers remain the production behavior. Restoration, goals/pins, competitive milestone effects, and live topic/pinned status displays remain later work.
+Text/image input options are deferred as an optional post-production enhancement; pure numbers remain the production behavior. Restoration, goals/pins, competitive milestone rewards, and live topic/pinned status displays remain later work.
 
 ## Verification and Discord usability gate
 
@@ -136,3 +136,44 @@ Use a designated test member with zero lifetime ruins, below Soulbot's highest r
 5. In the test guild, verify an unmoderatable member still accrues ruins, the run resets, and an unapplied timeout reaches a failed or expired state. Verify a longer existing moderator timeout is preserved and optional configured role effects continue to work.
 
 Live Discord moderation verification is required before releasing this behavior to members.
+
+## Free-hand heckles
+
+Managers can turn on `/counting configure free-hand:true` in each participating channel. Both home and rival channels must opt in. Give Soulbot Manage Webhooks in channels that receive heckles. Existing games start with this setting off and earn credits only for new correct counts after enabling it.
+
+Each accepted count earns its author one credit in that channel. Use `/counting free-hand` there to see your bank, or `/counting heckle channel:#rival message:…` to spend one. You need a current home counting role, home send access, and read access to the rival channel. A Discord timeout blocks spending. The proxy uses your server name and avatar, labels the post **Free-hand heckle**, suppresses mentions and link embeds, and cannot change the count.
+
+A ruin clears your bank for that team. Disabling the setting clears that team's banks. Confirmed delivery failures return the credit unless the bank was cleared in the meantime. If Discord leaves delivery uncertain, the reservation stays spent to prevent duplicate posts.
+
+To test, opt in two disposable counting channels. Post a correct number, check the balance, then spend it on a numeric heckle directed at the rival. Verify the rival count stays put and that another spend fails. Earn a fresh credit, ruin your home count, and confirm its balance returns to zero.
+
+## Jailbreak punishment effect
+
+A manager can set `/counting configure punishment-effect:Jailbreak` in a counting channel. An eligible member's ruin triggers server-wide amnesty, including manual Discord timeouts. Set the optional `jailbreak-mute-role:@Muted` in the same command to also release that role, including its sticky assignments. Soulbot needs Moderate Members. Removing the designated role requires Manage Roles and sufficient hierarchy. Use `clear-jailbreak-mute-role:true` for timeouts only, or `punishment-effect:Off` to disable new Jailbreaks.
+
+Jailbreak queues with the ruin in PostgreSQL. A single leader-owned worker processes it ahead of the timeout for the same ruin. It excludes the triggering member so their normal punishment still applies. It does not change ruin tallies, bans or kicks. The channel announcement reports members released and members with restrictions Soulbot could not remove.
+
+The worker scans current guild membership. It rechecks a timeout against its scan before clearing it. Discord does not provide an atomic compare-and-clear operation. An action older than two minutes is skipped, and a started action interrupted by a restart is recorded as interrupted without replaying the amnesty. The worker records failures when it lacks permission or cannot remove a restriction.
+
+In a test server, manually time out a test member and give another the configured mute role. Ruin the count as a third member who has at least one ruin. Verify the first two are freed, the triggering member receives their normal timeout, and the report matches. Repeat with an unmanageable role/member and verify the result is reported without blocking the offender's timeout.
+
+## Announcement channels
+
+From any server channel, a manager with Manage Server can run `/counting set-announcement-channel counting-channel:#uptown announcement-channel:#counting-news`. Both options use Discord's searchable channel picker. Pick a saved counting game as the source and a separate text or announcement channel that you can view and Soulbot can post in. Multiple teams can share a destination. Check a team's destination in `/counting settings` or `/counting status`.
+
+This setting routes milestone announcements and Jailbreak results. A ruined count also gets a copy there after Soulbot attempts the tagged reply in the counting channel. The copy names the member without pinging and shows the count before the reset. Outage notices stay in the counting channel. Run `/counting unset-announcement-channel counting-channel:#uptown` to post milestone and Jailbreak announcements in the counting channel and disable mirrored ruins. If the configured destination becomes inaccessible, milestones and Jailbreak fall back to the counting channel.
+
+To test in Discord, set a route from a third channel. Verify the counting team's settings show the destination, then trigger Jailbreak in a test guild and check that its result goes to the destination while the ruin reply stays with the count. Unset the route and verify the next result goes back to the counting channel.
+
+
+## Milestone announcements
+
+Run `/counting milestones` in the counting channel or select one with `channel:`. The private embed shows the next milestone, the distance to it and where it will be announced. The Milestones button in the team views opens the same screen. The schedule is fixed.
+
+| Interval | Announced counts |
+| --- | --- |
+| 100 | 100, 200, …, 1,000 |
+| 1,000 | 2,000, 3,000, …, 10,000 |
+| 10,000 | 20,000, 30,000, …, 100,000 |
+
+Each power of ten increases the interval tenfold. Reaching a number in a new run can announce it again. The announcement comes from the accepted counting event, so duplicate deliveries, edits, and moderator resets do not announce. Announcements are best effort and do not affect saved progress.

@@ -10,7 +10,7 @@ suite('counting PostgreSQL integration (disposable database)', () => {
     beforeAll(async () => {
         pool = new Pool({ connectionString: process.env.COUNTING_TEST_DATABASE_URL });
         dao = new CountingDAO(pool);
-        await pool.query('DROP TABLE IF EXISTS counting_timeout_action, counting_role_action, counting_allowed_role, counting_event, counting_game CASCADE');
+        await pool.query('DROP TABLE IF EXISTS counting_jailbreak_action, counting_free_hand, counting_timeout_action, counting_role_action, counting_allowed_role, counting_event, counting_game CASCADE');
         const roleSchema = fs.readFileSync(require.resolve('../store/db/tables/tables.sql'), 'utf8')
             .match(/CREATE TABLE IF NOT EXISTS member_sticky_role \([\s\S]+?\);/)[0];
         await pool.query(roleSchema);
@@ -63,6 +63,61 @@ suite('counting PostgreSQL integration (disposable database)', () => {
         expect(await dao.latestTimeout('ruin-g', 'member')).toMatchObject({ duration_minutes: 20, state: 'pending' });
         const actions = await pool.query("SELECT duration_minutes FROM counting_timeout_action WHERE message_id IN ('ruin-a','ruin-b') ORDER BY duration_minutes");
         expect(actions.rows.map(r => r.duration_minutes)).toEqual([10, 20]);
+    });
+    test('free-hand credits are earned, spent once, and forfeited only in the ruined team', async () => {
+        for (const channel of ['home', 'rival', 'other']) {
+            await dao.manage('heckle-g', channel, 'admin', 'setup', { roleId: 'r' });
+            await dao.manage('heckle-g', channel, 'admin', 'configure', { freeHand: true });
+        }
+        const home = await dao.get('heckle-g', 'home');
+        const other = await dao.get('heckle-g', 'other');
+        const submit = (channel, id, content) => dao.submit('heckle-g', channel, {
+            messageId: id, authorId: 'heckler', content,
+        }, async () => true);
+        await submit('home', 'heckle-h1', '1');
+        await submit('home', 'heckle-h1', '1');
+        await submit('other', 'heckle-o1', '1');
+        const spend = () => dao.reserveFreeHand('heckle-g', 'home', 'rival', 'heckler', ['r']);
+        const reservations = (await Promise.all([spend(), spend()])).filter(Boolean);
+        expect(reservations).toHaveLength(1);
+        await submit('home', 'heckle-ruin', '99');
+        await dao.refundFreeHand(reservations[0], 'heckler');
+        expect(await dao.freeHandBalance(home.id, 'heckler')).toBe('0');
+        expect(await dao.freeHandBalance(other.id, 'heckler')).toBe('1');
+        await submit('home', 'heckle-h2', '1');
+        const reservation = await spend();
+        await dao.refundFreeHand(reservation, 'heckler');
+        expect(await dao.freeHandBalance(home.id, 'heckler')).toBe('1');
+        await dao.manage('heckle-g', 'home', 'admin', 'configure', { freeHand: false });
+        expect(await dao.freeHandBalance(home.id, 'heckler')).toBe('0');
+    });
+    test('Jailbreak snapshots the configured mute role once per eligible ruin', async () => {
+        await dao.manage('jail-g', 'jail-c', 'admin', 'setup', { roleId: 'team' });
+        await dao.manage('jail-g', 'jail-c', 'admin', 'configure', { punishmentEffect: 'jailbreak', jailbreakRoleId: 'muted' });
+        const submit = (id, content, eligible = true) => dao.submit('jail-g', 'jail-c', {
+            messageId: id, authorId: 'member', content,
+        }, async () => eligible);
+        expect(await dao.hasDesignatedMuteRole('jail-g', ['muted'])).toBe(true);
+        expect((await submit('jail-no-role', '99', false)).jailbreak).toBeUndefined();
+        expect((await submit('jail-correct', '1')).jailbreak).toBeUndefined();
+        expect((await submit('jail-first', '99')).jailbreak).toBe(true);
+        expect(await submit('jail-second', '99')).toMatchObject({ jailbreak: true, timeoutMinutes: 10 });
+        expect((await submit('jail-second', '99')).outcome).toBe('duplicate');
+        await dao.manage('jail-g', 'jail-c', 'admin', 'configure', { punishmentEffect: null, jailbreakRoleId: null });
+        expect((await submit('jail-off', '99')).jailbreak).toBeUndefined();
+        const actions = await pool.query("SELECT message_id,mute_role_id FROM counting_jailbreak_action ORDER BY message_id");
+        expect(actions.rows).toEqual([
+            { message_id: 'jail-first', mute_role_id: 'muted' },
+            { message_id: 'jail-second', mute_role_id: 'muted' },
+        ]);
+    });
+    test('announcement destinations are scoped to each game and can be unset', async () => {
+        for (const channel of ['source', 'other']) await dao.manage('news-g', channel, 'admin', 'setup', { roleId: 'r' });
+        await dao.manage('news-g', 'source', 'admin', 'set-announcement-channel', { announcementChannelId: 'news' });
+        expect((await dao.get('news-g', 'source')).announcement_channel_id).toBe('news');
+        expect((await dao.get('news-g', 'other')).announcement_channel_id).toBeNull();
+        await dao.manage('news-g', 'source', 'admin', 'unset-announcement-channel');
+        expect((await dao.get('news-g', 'source')).announcement_channel_id).toBeNull();
     });
     test('roles can participate in multiple channel teams and edits preserve history', async () => {
         await dao.manage('g', 'shared-role-channel', 'admin', 'setup', { roleId: 'r' });

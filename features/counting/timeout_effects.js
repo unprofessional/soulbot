@@ -1,3 +1,4 @@
+const { runJailbreak } = require('./jailbreak.js');
 const { durationLabel } = require('./ruins.js');
 
 class CountingTimeouts {
@@ -28,15 +29,21 @@ class CountingTimeouts {
     }
     async drain() {
         const { rows } = await this.db.query(`
-            SELECT a.*,g.guild_id,g.channel_id,e.author_id
-            FROM counting_timeout_action a JOIN counting_event e ON e.message_id=a.message_id
+            SELECT tasks.*,g.guild_id,g.channel_id,g.announcement_channel_id,e.author_id,e.created_at
+            FROM (
+                SELECT message_id, 'timeout' AS kind, expires_at, ruin_count, duration_minutes, attempts, NULL::text AS mute_role_id
+                FROM counting_timeout_action WHERE state='pending' AND next_attempt_at<=NOW()
+                UNION ALL
+                SELECT message_id, 'jailbreak', NULL, NULL, NULL, NULL, mute_role_id
+                FROM counting_jailbreak_action WHERE state='pending'
+            ) tasks JOIN counting_event e ON e.message_id=tasks.message_id
             JOIN counting_game g ON g.id=e.game_id
-            WHERE a.state='pending' AND a.next_attempt_at<=NOW()
-            ORDER BY e.id LIMIT 20
+            ORDER BY e.id, tasks.kind LIMIT 20
         `);
         for (const action of rows) {
             if (this.stopped || !this.accepting() || !this.client.isReady()) break;
-            await this.execute(action);
+            if (action.kind === 'jailbreak') await runJailbreak(this, action);
+            else await this.execute(action);
         }
     }
     async execute(action) {

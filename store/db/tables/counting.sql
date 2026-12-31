@@ -91,3 +91,29 @@ CREATE INDEX IF NOT EXISTS counting_timeout_pending
 CREATE INDEX IF NOT EXISTS counting_ruins_by_author
     ON counting_event(author_id, game_id) WHERE message_id IS NOT NULL AND author_id IS NOT NULL
     AND (kind='reset' OR detail @> '{"ruined":true}');
+
+ALTER TABLE counting_game ADD COLUMN IF NOT EXISTS free_hand_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE TABLE IF NOT EXISTS counting_free_hand (
+    game_id BIGINT NOT NULL REFERENCES counting_game(id) ON DELETE CASCADE,
+    member_id TEXT NOT NULL,
+    credits BIGINT NOT NULL DEFAULT 0 CHECK (credits >= 0),
+    generation BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (game_id, member_id)
+);
+
+ALTER TABLE counting_game ADD COLUMN IF NOT EXISTS punishment_effect TEXT
+    CHECK (punishment_effect IN ('jailbreak'));
+ALTER TABLE counting_game ADD COLUMN IF NOT EXISTS jailbreak_role_id TEXT;
+CREATE TABLE IF NOT EXISTS counting_jailbreak_action (
+    message_id TEXT PRIMARY KEY REFERENCES counting_event(message_id) ON DELETE CASCADE,
+    mute_role_id TEXT,
+    state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','running','done','interrupted','expired')),
+    released INTEGER NOT NULL DEFAULT 0,
+    failed INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS counting_jailbreak_pending
+    ON counting_jailbreak_action(message_id) WHERE state='pending';
+-- The previous Discord leader has already stopped by schema initialization.
+UPDATE counting_jailbreak_action SET state='interrupted' WHERE state='running';
+
+ALTER TABLE counting_game ADD COLUMN IF NOT EXISTS announcement_channel_id TEXT;
