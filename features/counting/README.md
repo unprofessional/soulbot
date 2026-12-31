@@ -156,3 +156,11 @@ Jailbreak queues with the ruin in PostgreSQL. A single leader-owned worker proce
 The worker scans current guild membership. It rechecks a timeout against its scan before clearing it. Discord does not provide an atomic compare-and-clear operation. An action older than two minutes is skipped, and a started action interrupted by a restart is recorded as interrupted without replaying the amnesty. The worker records failures when it lacks permission or cannot remove a restriction.
 
 In a test server, manually time out a test member and give another the configured mute role. Ruin the count as a third member who has at least one ruin. Verify the first two are freed, the triggering member receives their normal timeout, and the report matches. Repeat with an unmanageable role/member and verify the result is reported without blocking the offender's timeout.
+
+## Announcement channels
+
+From any server channel, a manager with Manage Server can run `/counting set-announcement-channel counting-channel:#uptown announcement-channel:#counting-news`. Both options use Discord's searchable channel picker. Pick a saved counting game as the source and a separate text or announcement channel that you can view and Soulbot can post in. Multiple teams can share a destination. Check a team's destination in `/counting settings` or `/counting status`.
+
+This setting routes Jailbreak results. Ruin replies and outage notices still appear in the counting channel. Milestone announcements are a future feature. Run `/counting unset-announcement-channel counting-channel:#uptown` to send results to the counting channel again. Soulbot also falls back there if the configured destination was deleted or became inaccessible.
+
+To test in Discord, set a route from a third channel. Verify the counting team's settings show the destination, then trigger Jailbreak in a test guild and check that its result goes to the destination while the ruin reply stays with the count. Unset the route and verify the next result goes back to the counting channel.

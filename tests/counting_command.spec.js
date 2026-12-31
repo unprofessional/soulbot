@@ -24,7 +24,7 @@ function interaction(action, management = false, opts = {}) {
     channel.guild = guild;
     return { guildId: 'g', channelId: 'c', channel, user: { id: 'u' }, guild, memberPermissions: viewer.permissions,
         options: { data: [{ name: action, options: Object.entries(opts).map(([name, value]) => ({ name, value })) }],
-            getSubcommand: () => action, getUser: name => opts[name] ? { id: opts[name] } : null, getChannel: () => opts.channel || null,
+            getSubcommand: () => action, getUser: name => opts[name] ? { id: opts[name] } : null, getChannel: name => opts[name] || null,
             getRole: name => opts[name] ? { id: opts[name] } : null, getString: name => opts[name] ?? null,
             getBoolean: name => opts[name] ?? null, getInteger: name => opts[name] ?? null },
         reply: jest.fn(), followUp: jest.fn(), deferReply: jest.fn(), deferUpdate: jest.fn(), editReply: jest.fn(),
@@ -280,4 +280,40 @@ test('ruins shows personal lifetime tally and next penalty, with manager-only ac
     const manager = interaction('ruins', true, { member: 'other' });
     await command.execute(manager);
     expect(service.dao.ruinCount).toHaveBeenLastCalledWith('g', 'other');
+});
+
+test('announcement routing uses required native pickers and can be set or unset from another channel', async () => {
+    const config = command.data.toJSON().options;
+    for (const [action, fields] of [
+        ['set-announcement-channel', ['counting-channel', 'announcement-channel']],
+        ['unset-announcement-channel', ['counting-channel']],
+    ]) {
+        expect(config.find(option => option.name === action).options.map(option => [option.name, option.required])).toEqual(fields.map(name => [name, true]));
+    }
+    const i = interaction('set-announcement-channel', true, {
+        'counting-channel': { id: 'c' }, 'announcement-channel': { id: 'news' },
+    });
+    i.channelId = 'general';
+    const channels = await i.guild.channels.fetch();
+    channels.set('news', { ...i.channel, id: 'news', type: 5 });
+    await command.execute(i);
+    expect(service.dao.manage).toHaveBeenCalledWith('g', 'c', 'u', 'set-announcement-channel', { announcementChannelId: 'news' });
+    expect(text(i)).toContain('will go to <#news>');
+    const unset = interaction('unset-announcement-channel', true, { 'counting-channel': { id: 'c' } });
+    unset.channelId = 'general';
+    await command.execute(unset);
+    expect(service.dao.manage).toHaveBeenLastCalledWith('g', 'c', 'u', 'unset-announcement-channel', {});
+});
+
+test('announcement routing rejects non-managers and destinations Soulbot cannot post in', async () => {
+    const opts = { 'counting-channel': { id: 'c' }, 'announcement-channel': { id: 'news' } };
+    const denied = interaction('set-announcement-channel', false, opts);
+    await command.execute(denied);
+    expect(text(denied)).toContain('Manage Server');
+    const manager = interaction('set-announcement-channel', true, opts);
+    const channels = await manager.guild.channels.fetch();
+    channels.set('news', { ...manager.channel, id: 'news', permissionsFor: member => ({ has: () => member.id !== 'bot' }) });
+    await command.execute(manager);
+    expect(text(manager)).toContain('Soulbot needs View Channel and Send Messages');
+    expect(service.dao.manage).not.toHaveBeenCalled();
 });

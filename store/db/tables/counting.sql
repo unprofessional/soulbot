@@ -115,3 +115,5 @@ CREATE INDEX IF NOT EXISTS counting_jailbreak_pending
     ON counting_jailbreak_action(message_id) WHERE state='pending';
 -- The previous Discord leader has already stopped by schema initialization.
 UPDATE counting_jailbreak_action SET state='interrupted' WHERE state='running';
+
+ALTER TABLE counting_game ADD COLUMN IF NOT EXISTS announcement_channel_id TEXT;

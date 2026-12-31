@@ -2,7 +2,7 @@ const { pool } = require('../db/pool.js');
 const { RUIN_EVENT, timeoutMinutes } = require('../../features/counting/ruins.js');
 const { evaluate, shouldHandle, rolesOf, MAX_ROLES } = require('../../features/counting/domain.js');
 const normalize = row => row && ({ ...row, role_ids: rolesOf(row), current_count: Number(row.current_count), record: Number(row.record) });
-const SNAPSHOT_KEYS = ['id', 'history_id', 'run_id', 'version', 'state', 'role_ids', 'mistake_policy', 'allow_consecutive', 'free_hand_enabled', 'punishment_effect', 'jailbreak_role_id', 'reward_role_id', 'punishment_role_id', 'current_count', 'record', 'last_author_id', 'last_message_id'];
+const SNAPSHOT_KEYS = ['id', 'history_id', 'run_id', 'version', 'state', 'role_ids', 'mistake_policy', 'allow_consecutive', 'free_hand_enabled', 'punishment_effect', 'jailbreak_role_id', 'announcement_channel_id', 'reward_role_id', 'punishment_role_id', 'current_count', 'record', 'last_author_id', 'last_message_id'];
 function snapshot(game) {
     return game ? Object.fromEntries(SNAPSHOT_KEYS.map(key => [key, key === 'role_ids' ? rolesOf(game) : game[key] ?? null])) : null;
 }
@@ -189,8 +189,13 @@ class CountingDAO {
                 await client.query('INSERT INTO counting_allowed_role(game_id,role_id) VALUES($1,$2)', [game.id, options.roleId]);
                 game.role_ids = [options.roleId];
             } else {
-                if (!game) throw new Error('No counting game is configured here.');
-                if (action === 'cancel-effects') {
+                if (!game) throw invalid('No counting game is configured here.');
+                if (['set-announcement-channel', 'unset-announcement-channel'].includes(action)) {
+                    const id = action === 'set-announcement-channel' ? options.announcementChannelId : null;
+                    if (action === 'set-announcement-channel' && (!id || id === channelId)) throw invalid('Choose a separate announcement channel.');
+                    if ((game.announcement_channel_id ?? null) === id) return { unchanged: true };
+                    await client.query('UPDATE counting_game SET announcement_channel_id=$2,version=version+1 WHERE id=$1', [game.id, id]);
+                } else if (action === 'cancel-effects') {
                     await client.query(`UPDATE counting_role_action SET state='cancelled',updated_at=NOW()
                         WHERE game_id=$1 AND state='failed'`, [game.id]);
                 } else if (action === 'retry-effects') {

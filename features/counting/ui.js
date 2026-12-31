@@ -1,3 +1,4 @@
+const { isAnnouncementChannel, canSendAnnouncement } = require('./announcements.js');
 const { handleFreeHand } = require('./free_hand.js');
 const { randomBytes } = require('node:crypto');
 const { PermissionFlagsBits: P, ChannelType } = require('discord.js');
@@ -10,6 +11,7 @@ const { snapshot } = require('../../store/dao/counting.dao.js');
 const { sessions, ownerOf, button, row, ButtonStyle } = require('./sessions.js');
 const { removalProblem, validateEffects } = require('./role_effects.js');
 const { TIMEOUT_RULE, timeoutMinutes, durationLabel } = require('./ruins.js');
+const ANNOUNCEMENT_ACTIONS = new Set(['set-announcement-channel', 'unset-announcement-channel']);
 const READ = new Set(['help', 'current', 'settings', 'status', 'leaderboard', 'top', 'ruins']);
 function userError(message) { return Object.assign(new Error(message), { userFacing: true }); }
 function payload(text, components = []) {
@@ -55,7 +57,7 @@ async function help(i, params = {}) {
         if (game) text += `\n\n**Selected channel: <#${channelId}>**\n${copy.rules(game)}`;
         else if (!canRead(context.channels.get(channelId), context.viewer, i.guildId)) text += '\nThe requested channel is not available to you.';
     }
-    if (isManager) text += `\n\n${copy.managerSteps}`;
+    if (isManager) text += `\n\n${copy.managerSteps}\nUse /counting set-announcement-channel to route a team’s Jailbreak results to another channel.`;
     const controls = [nav(i, null)];
     if (selected.length) controls.push(row(...selected.map(game => button(i, `Next: #${copy.safe(context.channels.get(game.channel_id).name || game.channel_id)}`.slice(0, 40), { action: 'current', channelId: game.channel_id }))));
     if (!unavailable && pages > 1) controls.push(row(
@@ -105,9 +107,20 @@ async function read(i, action, params, context) {
             if (problem) effectStatus += `\n${key === 'reward' ? 'Reward' : 'Punishment'} unavailable: <@&${id}> — ${problem}. Fix role permissions or clear this setting.`;
         }
     }
+    let announcementStatus = '';
+    if (['settings', 'status', 'configure'].includes(action)) {
+        const destination = context.channels.get(game.announcement_channel_id);
+        const visible = destination?.permissionsFor(context.viewer)?.has(P.ViewChannel);
+        const line = !game.announcement_channel_id ? 'Announcements appear in this counting channel.'
+            : visible ? `Announcements go to <#${destination.id}>.`
+                : 'Announcements have a separate channel.';
+        const warning = manager(context) && game.announcement_channel_id && !canSendAnnouncement(destination, i.guild)
+            ? ' Soulbot cannot post there. Update the channel or use /counting unset-announcement-channel.' : '';
+        announcementStatus = `\n${line}${warning}`;
+    }
     const controls = [nav(i, channel.id)];
     if (manager(context) && game.state !== 'retired') controls.push(row(button(i, 'Post channel guide', { action: 'guide', channelId: channel.id })));
-    return i.editReply(payload(copy.readView(action, game, channel, i.guild, context, service.connected(i.guildId, channel.id), service.getNotices()?.status(i.guildId, channel.id)) + (effectStatus ? `\n${effectStatus}` : ''), controls));
+    return i.editReply(payload(copy.readView(action, game, channel, i.guild, context, service.connected(i.guildId, channel.id), service.getNotices()?.status(i.guildId, channel.id)) + (effectStatus ? `\n${effectStatus}` : '') + announcementStatus, controls));
 }
 function preview(i, action, channel, game, options, roleId) {
     let description;
@@ -158,6 +171,24 @@ async function manage(i, action, params, context) {
     if (action === 'setup' && context.channels.get(channelId)?.type !== ChannelType.GuildText) throw userError('Open the text channel you want to use, then run /counting setup role:…');
     const channel = target(context, i.guildId, channelId);
     const game = await service.dao.get(i.guildId, channel.id);
+    if (ANNOUNCEMENT_ACTIONS.has(action)) {
+        if (!game) throw userError('Choose a channel with a saved counting game.');
+        const setting = action === 'set-announcement-channel';
+        const destination = context.channels.get(params.announcementChannelId);
+        if (setting) {
+            if (!isAnnouncementChannel(destination, i.guildId) || !destination.permissionsFor(context.viewer)?.has(P.ViewChannel)) {
+                throw userError('Choose a text or announcement channel you can view in this server.');
+            }
+            if (destination.id === channel.id) throw userError('Choose a separate announcement channel, or unset the destination to post here.');
+            if (!canSendAnnouncement(destination, i.guild)) throw userError('Soulbot needs View Channel and Send Messages in the announcement channel.');
+        }
+        await service.serial(`${i.guildId}:${channel.id}`, () => service.dao.manage(
+            i.guildId, channel.id, i.user.id, action, setting ? { announcementChannelId: destination.id } : {},
+        ));
+        return i.editReply(payload(setting
+            ? `Announcements for <#${channel.id}> will go to <#${destination.id}>.`
+            : `Announcements for <#${channel.id}> will appear in that counting channel.`, [nav(i, channel.id)]));
+    }
     if (action === 'guide') {
         if (!game || game.state === 'retired') throw userError('No active counting game here. Use /counting help to set one up or resume it.');
         // No mutation can be replayed if Discord acknowledges the send but the UI reply fails.
@@ -288,6 +319,10 @@ async function execute(i) {
                 if (role || clear) options[`${key}RoleId`] = clear ? null : role.id;
             }
         }
+        if (ANNOUNCEMENT_ACTIONS.has(action)) return await dispatch(i, action, {
+            channelId: i.options.getChannel('counting-channel', true).id,
+            announcementChannelId: action === 'set-announcement-channel' ? i.options.getChannel('announcement-channel', true).id : undefined,
+        });
         return await dispatch(i, action, {
             channelId: ['setup', 'role-add', 'role-remove'].includes(action) ? i.channelId || i.channel?.id : i.options.getChannel('channel')?.id,
             page: ['help', 'leaderboard', 'top'].includes(action) ? i.options.getInteger('page') || 1 : 1,

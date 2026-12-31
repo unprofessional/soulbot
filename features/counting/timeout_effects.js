@@ -29,7 +29,7 @@ class CountingTimeouts {
     }
     async drain() {
         const { rows } = await this.db.query(`
-            SELECT tasks.*,g.guild_id,g.channel_id,e.author_id,e.created_at
+            SELECT tasks.*,g.guild_id,g.channel_id,g.announcement_channel_id,e.author_id,e.created_at
             FROM (
                 SELECT message_id, 'timeout' AS kind, expires_at, ruin_count, duration_minutes, attempts, NULL::text AS mute_role_id
                 FROM counting_timeout_action WHERE state='pending' AND next_attempt_at<=NOW()

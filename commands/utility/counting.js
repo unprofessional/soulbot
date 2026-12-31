@@ -7,6 +7,8 @@ const descriptions = {
     status: 'Check whether counting works and how to fix a problem.',
     setup: 'Start a team game here using the default rules; preview before activation.',
     configure: 'Change counting rules; omitted options keep current settings.',
+    'set-announcement-channel': 'Choose where a counting team posts announcements.',
+    'unset-announcement-channel': 'Send a counting team’s announcements back to its counting channel.',
     'role-add': 'Allow another role to count here (maximum 10); progress stays.',
     'role-remove': 'Remove an allowed role here; keep at least one. Progress stays.',
     'cancel-effects': 'Cancel failed role actions here; completed role changes are not undone.',
@@ -26,6 +28,14 @@ for (const [action, description] of Object.entries(descriptions)) {
     data.addSubcommand(sub => {
         sub.setName(action).setDescription(description);
         if (['setup', 'role-add', 'role-remove'].includes(action)) return sub.addRoleOption(o => o.setName('role').setDescription('Existing role allowed to count here; members must already hold it.').setRequired(true));
+        if (['set-announcement-channel', 'unset-announcement-channel'].includes(action)) {
+            sub.addChannelOption(o => o.setName('counting-channel').setDescription('Channel with a saved counting game.')
+                .addChannelTypes(ChannelType.GuildText).setRequired(true));
+            if (action === 'set-announcement-channel') sub.addChannelOption(o => o.setName('announcement-channel')
+                .setDescription('Where this team’s announcements should appear.')
+                .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement).setRequired(true));
+            return sub;
+        }
         if (action === 'heckle') return sub
             .addChannelOption(o => o.setName('channel').setDescription('Rival counting channel.').addChannelTypes(ChannelType.GuildText).setRequired(true))
             .addStringOption(o => o.setName('message').setDescription('Your free-hand message.').setMaxLength(500).setRequired(true));
