@@ -18,3 +18,24 @@ test('a deleted destination falls back to the counting channel', async () => {
     expect(fetch).toHaveBeenLastCalledWith('source');
     expect(send).toHaveBeenCalledWith({ content: 'Jailbreak!', allowedMentions: { parse: [] } });
 });
+
+test.each([10003, 50001, 50013])('falls back when Discord rejects the destination send with %i', async code => {
+    const fallback = jest.fn();
+    const destination = {
+        guildId: 'g', type: 5, permissionsFor: () => ({ has: () => true }),
+        send: jest.fn().mockRejectedValue(Object.assign(Error('Destination unavailable'), { code })),
+    };
+    const fetch = jest.fn().mockResolvedValueOnce(destination).mockResolvedValueOnce({ send: fallback });
+    await sendCountingAnnouncement({ id: 'g', members: { me: {} }, channels: { fetch } }, 'source', 'news', 'Jailbreak!');
+    expect(fallback).toHaveBeenCalledWith({ content: 'Jailbreak!', allowedMentions: { parse: [] } });
+});
+
+test('an ambiguous send failure does not post a second announcement', async () => {
+    const error = Error('Connection lost');
+    const fetch = jest.fn().mockResolvedValue({
+        guildId: 'g', type: 0, permissionsFor: () => ({ has: () => true }),
+        send: jest.fn().mockRejectedValue(error),
+    });
+    await expect(sendCountingAnnouncement({ id: 'g', members: { me: {} }, channels: { fetch } }, 'source', 'news', 'Jailbreak!')).rejects.toBe(error);
+    expect(fetch).toHaveBeenCalledTimes(1);
+});

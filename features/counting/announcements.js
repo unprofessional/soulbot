@@ -11,17 +11,17 @@ function canSendAnnouncement(channel, guild) {
 async function sendCountingAnnouncement(guild, countingChannelId, announcementChannelId, content) {
     if (!guild) return;
     if (announcementChannelId) {
-        let destination;
         try {
-            destination = await guild.channels.fetch(announcementChannelId, { force: true });
+            const destination = await guild.channels.fetch(announcementChannelId, { force: true });
+            if (canSendAnnouncement(destination, guild)) {
+                return await destination.send({
+                    content: `<#${countingChannelId}> · ${content}`,
+                    allowedMentions: { parse: [] },
+                });
+            }
         } catch (error) {
-            if (![10003, 50001].includes(error.code)) throw error;
-        }
-        if (canSendAnnouncement(destination, guild)) {
-            return destination.send({
-                content: `<#${countingChannelId}> · ${content}`,
-                allowedMentions: { parse: [] },
-            });
+            // Discord explicitly rejected delivery. Ambiguous failures must not post twice.
+            if (![10003, 50001, 50013].includes(error.code)) throw error;
         }
     }
     const channel = await guild.channels.fetch(countingChannelId);
