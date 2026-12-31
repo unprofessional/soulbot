@@ -8,7 +8,7 @@ function canSendAnnouncement(channel, guild) {
     return isAnnouncementChannel(channel, guild.id) && Boolean(channel.permissionsFor(guild.members.me)?.has([P.ViewChannel, P.SendMessages]));
 }
 
-async function sendCountingAnnouncement(guild, countingChannelId, announcementChannelId, content) {
+async function sendCountingAnnouncement(guild, countingChannelId, announcementChannelId, content, { fallback = true } = {}) {
     if (!guild) return;
     if (announcementChannelId) {
         try {
@@ -24,6 +24,7 @@ async function sendCountingAnnouncement(guild, countingChannelId, announcementCh
             if (![10003, 50001, 50013].includes(error.code)) throw error;
         }
     }
+    if (!fallback) return;
     const channel = await guild.channels.fetch(countingChannelId);
     return channel?.send({ content, allowedMentions: { parse: [] } });
 }

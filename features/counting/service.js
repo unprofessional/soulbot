@@ -1,3 +1,5 @@
+const { sendCountingAnnouncement } = require('./announcements.js');
+const { formatCount, nextMilestone } = require('./milestones.js');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { Events } = require('discord.js');
@@ -85,6 +87,17 @@ async function processMessage(message) {
         if (result.roleAction) roleEffects?.kick();
         if (result.timeoutMinutes || result.jailbreak) timeouts?.kick();
         notices?.recovered(message.guildId, message.channelId);
+        let announcement;
+        const destination = result.game.announcement_channel_id;
+        if (result.outcome === 'accepted' && result.number === nextMilestone(result.game.current_count)) {
+            announcement = { destination, content: `🎉 Reached **${formatCount(result.number)}**!` };
+        }
+        if (result.ruined && destination && destination !== message.channelId) {
+            announcement = {
+                destination, fallback: false,
+                content: `❌ <@${message.author.id}> ruined the count at **${formatCount(result.game.current_count)}**. Reset to **0**.`,
+            };
+        }
         try {
             if (result.outcome === 'accepted') await message.react('✅');
             else {
@@ -102,11 +115,17 @@ async function processMessage(message) {
                 }
             }
         } catch (error) { console.error('[counting] Feedback failed; committed state retained:', error.message); }
-        return true;
+        return announcement ? { announcement } : true;
     });
     if (processed && typeof processed === 'object' && Object.hasOwn(processed, 'offlineReply')) {
         // Delivery is tracked and bounded, but never holds the channel queue/recovery gate.
         await offlineFeedback.deliver(message, processed.offlineReply);
+        return true;
+    }
+    if (processed?.announcement) {
+        const { destination, content, fallback } = processed.announcement;
+        try { await bounded(sendCountingAnnouncement(message.guild, message.channelId, destination, content, { fallback })); }
+        catch (error) { console.warn('[counting] Announcement failed:', error.message); }
         return true;
     }
     return processed;

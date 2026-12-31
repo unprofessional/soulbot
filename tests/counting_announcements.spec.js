@@ -39,3 +39,9 @@ test('an ambiguous send failure does not post a second announcement', async () =
     await expect(sendCountingAnnouncement({ id: 'g', members: { me: {} }, channels: { fetch } }, 'source', 'news', 'Jailbreak!')).rejects.toBe(error);
     expect(fetch).toHaveBeenCalledTimes(1);
 });
+
+test('a mirrored ruin never sends a second copy to the counting channel', async () => {
+    const fetch = jest.fn().mockRejectedValue(Object.assign(Error('Unknown Channel'), { code: 10003 }));
+    await sendCountingAnnouncement({ id: 'g', channels: { fetch } }, 'source', 'deleted', 'Ruin', { fallback: false });
+    expect(fetch).toHaveBeenCalledTimes(1);
+});

@@ -1,3 +1,4 @@
+const { nextMilestone, formatCount } = require('./milestones.js');
 const { isAnnouncementChannel, canSendAnnouncement } = require('./announcements.js');
 const { handleFreeHand } = require('./free_hand.js');
 const { randomBytes } = require('node:crypto');
@@ -12,7 +13,7 @@ const { sessions, ownerOf, button, row, ButtonStyle } = require('./sessions.js')
 const { removalProblem, validateEffects } = require('./role_effects.js');
 const { TIMEOUT_RULE, timeoutMinutes, durationLabel } = require('./ruins.js');
 const ANNOUNCEMENT_ACTIONS = new Set(['set-announcement-channel', 'unset-announcement-channel']);
-const READ = new Set(['help', 'current', 'settings', 'status', 'leaderboard', 'top', 'ruins']);
+const READ = new Set(['help', 'current', 'settings', 'status', 'leaderboard', 'top', 'ruins', 'milestones']);
 function userError(message) { return Object.assign(new Error(message), { userFacing: true }); }
 function payload(text, components = []) {
     // Embeds keep mobile responses scannable without exceeding Discord's 2,000-character message limit.
@@ -49,7 +50,7 @@ async function help(i, params = {}) {
     });
     let text = `**Your counting channels**\n${unavailable ? 'Channel list temporarily unavailable. Retry /counting help; managers can check /counting status.' : entries.join('\n\n') || 'No counting channels are available to you. Ask a server manager, or use the setup steps below if you manage this server.'}`;
     if (!unavailable) text += `\n${requested > pages ? `Page ${requested} is unavailable; showing last page. ` : ''}Page ${page}/${pages}.${page < pages ? ` Next: /counting help page:${page + 1}.` : ''}${page > 1 ? ` Previous: /counting help page:${page - 1}.` : ''}`;
-    text += '\n\n**How to play**\nCount together: 1, 2, 3… Post only the next number. ✅ means accepted. Your channel’s rules decide whether teammates take turns and that eligible members’ mistakes reset the count to 0. Use /counting current before posting; /counting settings explains active rules. Offline posts may be missed.';
+    text += '\n\n**How to play**\nCount together: 1, 2, 3… Post only the next number. ✅ means accepted. Your channel’s rules decide whether teammates take turns and that eligible members’ mistakes reset the count to 0. Use /counting current before posting; /counting settings explains active rules. Offline posts may be missed. See /counting milestones for the next milestone.';
     const channelId = params.channelId;
     text += `\n${TIMEOUT_RULE}`;
     if (channelId && context) {
@@ -94,6 +95,20 @@ async function read(i, action, params, context) {
     const channel = target(context, i.guildId, channelId);
     const game = await service.dao.get(i.guildId, channel.id);
     if (!game) return i.editReply(payload(`**<#${channel.id}> has no counting game.**\n${manager(context) ? 'Open this channel and run /counting setup role:… after preparing an allowed role and access.' : 'Use /counting help to find a team, or ask a server manager to set one up.'}`, [nav(i, null)]));
+    if (action === 'milestones') {
+        const next = nextMilestone(game.current_count);
+        const destination = context.channels.get(game.announcement_channel_id);
+        const route = !game.announcement_channel_id ? 'Announcements appear in this counting channel.'
+            : destination?.permissionsFor(context.viewer)?.has(P.ViewChannel) ? `Announcements go to <#${destination.id}>.`
+                : 'Announcements have a separate channel.';
+        const upcoming = next === null ? 'This count has passed the last supported milestone.'
+            : `Next milestone: **${formatCount(next)}** · **${formatCount(next - game.current_count)}** to go.`;
+        return i.editReply(payload(`**Milestones for <#${channel.id}>**\n${upcoming}\n${route}\n\nEvery 100 through 1,000, then every 1,000 through 10,000, then every 10,000 through 100,000. Each new power of ten increases the interval tenfold. Milestones repeat when a new run reaches them.`, [row(
+            button(i, 'Next number', { action: 'current', channelId: channel.id }),
+            button(i, 'Rules', { action: 'settings', channelId: channel.id }),
+            button(i, 'Find teams', { action: 'help' }),
+        )]));
+    }
     let effectStatus = '';
     if (action === 'status' && manager(context) && service.getRoleEffects?.()) {
         try { effectStatus = await service.getRoleEffects().status(game.id); }
@@ -119,7 +134,9 @@ async function read(i, action, params, context) {
         announcementStatus = `\n${line}${warning}`;
     }
     const controls = [nav(i, channel.id)];
-    if (manager(context) && game.state !== 'retired') controls.push(row(button(i, 'Post channel guide', { action: 'guide', channelId: channel.id })));
+    const actions = [button(i, 'Milestones', { action: 'milestones', channelId: channel.id })];
+    if (manager(context) && game.state !== 'retired') actions.push(button(i, 'Post channel guide', { action: 'guide', channelId: channel.id }));
+    controls.push(row(...actions));
     return i.editReply(payload(copy.readView(action, game, channel, i.guild, context, service.connected(i.guildId, channel.id), service.getNotices()?.status(i.guildId, channel.id)) + (effectStatus ? `\n${effectStatus}` : '') + announcementStatus, controls));
 }
 function preview(i, action, channel, game, options, roleId) {
